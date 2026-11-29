@@ -5,6 +5,7 @@
 **No rush:** Home Assistant now hears when a doorbell call is answered on the monitor or the app, and Switch camera works on installations with two street panels. Install it whenever it suits you.
 
 ### Added
+- **Set up without Firebase credentials (#203)** — the five Firebase fields of the setup form are now optional. Leave them all empty and the integration loads with doors and sensors only: doorbell rings, call events, photo on ring and live video need push, so they stay off. Add the values later with Reconfigure to turn them on. Requested by @patrikulus.
 - **Calls answered on the monitor or the app (#197)** — a new `event.<name>_call` fires `call_attended` when a doorbell call is answered in the DuoxMe app, and `call_ended` when Fermax reports the call over, with the call's `room_id` when Fermax sends it. A call taken on the monitor arrives as `call_ended` with `reason: answered_on_monitor`; one nobody answered has `reason: missed`. The doorbell event still fires only on rings, so existing automations are unaffected. An automation that keeps your phone ringing can stop as soon as someone else picks up. When that happens to the call that's ringing, the ringing state ends right away instead of after its 30 seconds. Thanks to @alvaropike for the log that showed what Fermax sends.
 
 ### Fixed

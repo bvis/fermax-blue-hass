@@ -38,9 +38,10 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = []
 
     for coordinator in coordinators:
+        # Both act on the push token: set up without Firebase credentials there is none
         if coordinator.notification_listener:
             entities.append(FermaxNotificationSwitch(coordinator))
-        entities.append(FermaxDndSwitch(coordinator))
+            entities.append(FermaxDndSwitch(coordinator))
         entities.append(FermaxPhotoCallerSwitch(coordinator))
         entities.append(FermaxRingPreviewSwitch(coordinator))
         entities.append(FermaxRingPhotoSwitch(coordinator))

@@ -250,13 +250,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -
 
     scan_interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
     auto_response_file = entry.options.get("auto_response_file", "")
-    firebase_config: dict[str, str | int] = {
-        "firebase_api_key": entry.data[CONF_FIREBASE_API_KEY],
-        "firebase_sender_id": int(entry.data[CONF_FIREBASE_SENDER_ID]),
-        "firebase_app_id": entry.data[CONF_FIREBASE_APP_ID],
-        "firebase_project_id": entry.data[CONF_FIREBASE_PROJECT_ID],
-        "firebase_package_name": entry.data[CONF_FIREBASE_PACKAGE_NAME],
-    }
+    # Set up without Firebase credentials: no push, so doors and sensors only.
+    firebase_config: dict[str, str | int] | None = None
+    if entry.data.get(CONF_FIREBASE_API_KEY):
+        firebase_config = {
+            "firebase_api_key": entry.data[CONF_FIREBASE_API_KEY],
+            "firebase_sender_id": int(entry.data[CONF_FIREBASE_SENDER_ID]),
+            "firebase_app_id": entry.data[CONF_FIREBASE_APP_ID],
+            "firebase_project_id": entry.data[CONF_FIREBASE_PROJECT_ID],
+            "firebase_package_name": entry.data[CONF_FIREBASE_PACKAGE_NAME],
+        }
 
     coordinators: list[FermaxBlueCoordinator] = []
 

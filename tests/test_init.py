@@ -278,6 +278,24 @@ class TestSetupEntry:
         coordinator.setup_notifications.assert_awaited_once_with(storage)
         assert storage.is_dir()
 
+    async def test_entry_without_firebase_credentials_gets_no_push_config(
+        self, mock_hass, entry, mock_api
+    ):
+        """Doors and sensors only (#203): the five Firebase fields are stored empty."""
+        for key in (
+            CONF_FIREBASE_API_KEY,
+            CONF_FIREBASE_SENDER_ID,
+            CONF_FIREBASE_APP_ID,
+            CONF_FIREBASE_PROJECT_ID,
+            CONF_FIREBASE_PACKAGE_NAME,
+        ):
+            entry.data[key] = ""
+        coordinator = _make_coordinator()
+
+        _, _, coord_cls, _ = await _run_setup(mock_hass, entry, mock_api, [coordinator])
+
+        assert coord_cls.call_args.args[5] is None
+
     async def test_coordinators_stored_and_platforms_forwarded(self, mock_hass, entry, mock_api):
         coordinator = _make_coordinator()
 

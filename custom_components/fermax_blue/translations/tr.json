@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "API Kimlik Bilgileri",
-        "description": "Fermax Blue uygulamanızdan çıkarılan API ve Firebase kimlik bilgilerini girin. Talimatlar için entegrasyon belgelerine bakın.",
+        "description": "Fermax Blue uygulamanızdan çıkarılan API ve Firebase kimlik bilgilerini girin. Talimatlar için entegrasyon belgelerine bakın. Beş Firebase alanı isteğe bağlıdır: yalnızca kapıları ve sensörleri kurmak için hepsini boş bırakın; zil bildirimleri ve canlı video olmaz.",
         "data": {
           "fermax_auth_url": "Fermax Auth URL",
           "fermax_base_url": "Fermax Base URL",
@@ -32,7 +32,7 @@
       },
       "reconfigure": {
         "title": "API kimlik bilgileri",
-        "description": "Fermax hesabını veya API ve Firebase kimlik bilgilerini değiştir. Başka bir hesabın aynı cihazlara erişimi olmalıdır (Fermax Blue uygulamasından davet et); varlık kimlikleri korunur. Entegrasyon yeni değerlerle yeniden yüklenir.",
+        "description": "Fermax hesabını veya API ve Firebase kimlik bilgilerini değiştir. Başka bir hesabın aynı cihazlara erişimi olmalıdır (Fermax Blue uygulamasından davet et); varlık kimlikleri korunur. Entegrasyon yeni değerlerle yeniden yüklenir. Beş Firebase alanı isteğe bağlıdır: yalnızca kapıları ve sensörleri kurmak için hepsini boş bırakın; zil bildirimleri ve canlı video olmaz.",
         "data": {
           "username": "E-posta",
           "password": "Şifre",
@@ -54,7 +54,8 @@
       "invalid_auth": "Geçersiz kimlik bilgileri. E-posta ve şifrenizi kontrol edin.",
       "invalid_url": "Fermax URL'leri geçerli HTTPS URL'leri olmalıdır.",
       "cannot_connect": "Fermax Blue sunucularına bağlanılamıyor.",
-      "no_devices": "Bu hesapta eşleştirilmiş cihaz bulunamadı."
+      "no_devices": "Bu hesapta eşleştirilmiş cihaz bulunamadı.",
+      "firebase_incomplete": "Beş Firebase alanının hepsini doldurun veya hepsini boş bırakın."
     },
     "abort": {
       "already_configured": "Bu hesap zaten yapılandırılmış.",

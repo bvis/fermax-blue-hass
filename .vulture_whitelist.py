@@ -1,4 +1,5 @@
 """Vulture whitelist — HA-required interface methods that appear unused."""
+
 async_step_user = None
 async_step_credentials = None
 async_step_init = None

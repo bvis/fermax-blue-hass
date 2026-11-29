@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Credenziali API",
-        "description": "Inserisci le credenziali API e Firebase estratte dalla tua app Fermax Blue. Consulta la documentazione dell'integrazione per le istruzioni.",
+        "description": "Inserisci le credenziali API e Firebase estratte dalla tua app Fermax Blue. Consulta la documentazione dell'integrazione per le istruzioni. I cinque campi Firebase sono facoltativi: lasciali tutti vuoti per configurare solo porte e sensori, senza notifiche del campanello né video in diretta.",
         "data": {
           "fermax_auth_url": "Fermax Auth URL",
           "fermax_base_url": "Fermax Base URL",
@@ -32,7 +32,7 @@
       },
       "reconfigure": {
         "title": "Credenziali API",
-        "description": "Cambia l'account Fermax o le credenziali API e Firebase. Un altro account deve avere accesso agli stessi dispositivi (invitalo dall'app Fermax Blue); gli ID delle entità vengono mantenuti. L'integrazione si ricarica con i nuovi valori.",
+        "description": "Cambia l'account Fermax o le credenziali API e Firebase. Un altro account deve avere accesso agli stessi dispositivi (invitalo dall'app Fermax Blue); gli ID delle entità vengono mantenuti. L'integrazione si ricarica con i nuovi valori. I cinque campi Firebase sono facoltativi: lasciali tutti vuoti per configurare solo porte e sensori, senza notifiche del campanello né video in diretta.",
         "data": {
           "username": "Email",
           "password": "Password",
@@ -54,7 +54,8 @@
       "invalid_auth": "Credenziali non valide. Controlla email e password.",
       "invalid_url": "Gli URL Fermax devono essere URL HTTPS validi.",
       "cannot_connect": "Impossibile connettersi ai server Fermax Blue.",
-      "no_devices": "Nessun dispositivo associato trovato su questo account."
+      "no_devices": "Nessun dispositivo associato trovato su questo account.",
+      "firebase_incomplete": "Compila tutti e cinque i campi Firebase oppure lasciali tutti vuoti."
     },
     "abort": {
       "already_configured": "Questo account è già configurato.",

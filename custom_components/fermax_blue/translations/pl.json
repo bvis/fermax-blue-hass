@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Poświadczenia API",
-        "description": "Wprowadź poświadczenia API i Firebase wyodrębnione z aplikacji Fermax Blue. Instrukcje znajdziesz w dokumentacji integracji.",
+        "description": "Wprowadź poświadczenia API i Firebase wyodrębnione z aplikacji Fermax Blue. Instrukcje znajdziesz w dokumentacji integracji. Pięć pól Firebase jest opcjonalnych: zostaw wszystkie puste, aby skonfigurować tylko drzwi i czujniki, bez powiadomień o dzwonku i obrazu na żywo.",
         "data": {
           "fermax_auth_url": "Fermax Auth URL",
           "fermax_base_url": "Fermax Base URL",
@@ -32,7 +32,7 @@
       },
       "reconfigure": {
         "title": "Dane uwierzytelniające API",
-        "description": "Zmień konto Fermax lub dane API i Firebase. Inne konto musi mieć dostęp do tych samych urządzeń (zaproś je w aplikacji Fermax Blue); identyfikatory encji zostaną zachowane. Integracja zostanie przeładowana z nowymi wartościami.",
+        "description": "Zmień konto Fermax lub dane API i Firebase. Inne konto musi mieć dostęp do tych samych urządzeń (zaproś je w aplikacji Fermax Blue); identyfikatory encji zostaną zachowane. Integracja zostanie przeładowana z nowymi wartościami. Pięć pól Firebase jest opcjonalnych: zostaw wszystkie puste, aby skonfigurować tylko drzwi i czujniki, bez powiadomień o dzwonku i obrazu na żywo.",
         "data": {
           "username": "E-mail",
           "password": "Hasło",
@@ -54,7 +54,8 @@
       "invalid_auth": "Nieprawidłowe dane logowania. Sprawdź e-mail i hasło.",
       "invalid_url": "Adresy URL Fermax muszą być prawidłowymi adresami HTTPS.",
       "cannot_connect": "Nie można połączyć się z serwerami Fermax Blue.",
-      "no_devices": "Nie znaleziono sparowanych urządzeń na tym koncie."
+      "no_devices": "Nie znaleziono sparowanych urządzeń na tym koncie.",
+      "firebase_incomplete": "Wypełnij wszystkie pięć pól Firebase albo zostaw wszystkie puste."
     },
     "abort": {
       "already_configured": "To konto jest już skonfigurowane.",

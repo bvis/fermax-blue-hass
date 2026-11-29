@@ -765,7 +765,13 @@ def full_coordinator(mock_hass, mock_api, pairing):
         "homeassistant.helpers.update_coordinator.DataUpdateCoordinator.__init__",
         return_value=None,
     ):
-        coord = FermaxBlueCoordinator(mock_hass, mock_api, pairing, config_entry=_entry(mock_hass))
+        coord = FermaxBlueCoordinator(
+            mock_hass,
+            mock_api,
+            pairing,
+            firebase_config={"firebase_api_key": "AIza-key", "firebase_sender_id": 1},
+            config_entry=_entry(mock_hass),
+        )
     coord.hass = mock_hass  # normally set by the patched-out base __init__
     coord.config_entry = _entry(mock_hass)
     coord.data = {}
@@ -1062,6 +1068,25 @@ class TestNotificationLifecycle:
         assert full_coordinator._storage_path == tmp_path
         # Persisted camera frame restored for the preview
         assert full_coordinator.last_photo == b"persisted-frame"
+
+    async def test_setup_without_firebase_credentials_skips_push(
+        self, full_coordinator, mock_api, tmp_path
+    ):
+        """Set up for doors and sensors only (#203): no listener, nothing registered."""
+        (tmp_path / "last_frame_dev1.jpg").write_bytes(b"persisted-frame")
+        full_coordinator._firebase_config = {}
+        with patch(
+            "custom_components.fermax_blue.coordinator.FermaxNotificationListener"
+        ) as listener_cls:
+            await full_coordinator.setup_notifications(tmp_path)
+
+        listener_cls.assert_not_called()
+        assert full_coordinator.notification_listener is None
+        mock_api.register_app_token.assert_not_called()
+        assert full_coordinator.last_photo == b"persisted-frame"
+        # The watchdog and the unload have nothing to do
+        await full_coordinator.ensure_notifications_running()
+        await full_coordinator.stop_notifications()
 
     async def test_setup_without_token_does_not_register(
         self, full_coordinator, mock_api, tmp_path
@@ -2300,9 +2325,10 @@ class TestWhatTheCoordinatorSends:
             **full_coordinator._firebase_config,
         }
 
-    async def test_push_listener_defaults_when_no_firebase_settings(
+    async def test_push_listener_defaults_for_missing_firebase_settings(
         self, full_coordinator, mock_api, tmp_path
     ):
+        full_coordinator._firebase_config = {"firebase_api_key": "AIza-key"}
         listener = MagicMock()
         listener.register = AsyncMock(return_value=None)
         with patch(
@@ -2312,7 +2338,7 @@ class TestWhatTheCoordinatorSends:
             await full_coordinator.setup_notifications(tmp_path)
         built = listener_cls.call_args.kwargs
         assert {name: built[name] for name in built if name.startswith("firebase_")} == {
-            "firebase_api_key": "",
+            "firebase_api_key": "AIza-key",
             "firebase_sender_id": 0,
             "firebase_app_id": "",
             "firebase_project_id": "",
