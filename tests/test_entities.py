@@ -943,6 +943,31 @@ class TestConnectionBinarySensor:
         assert len(added) == len(BINARY_SENSOR_TYPES)
 
 
+class TestSwitchesWithoutPush:
+    """Set up without Firebase credentials (#203): no switch that needs the push token."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("listener", "expected"), [(None, False), (MagicMock(), True)])
+    async def test_push_switches_follow_the_listener(self, mock_coordinator, listener, expected):
+        from custom_components.fermax_blue.switch import (
+            FermaxDndSwitch,
+            FermaxNotificationSwitch,
+            async_setup_entry,
+        )
+
+        mock_coordinator.notification_listener = listener
+        entry = MagicMock()
+        entry.runtime_data = [mock_coordinator]
+        added = []
+
+        await async_setup_entry(MagicMock(), entry, lambda entities: added.extend(entities))
+
+        kinds = {type(entity) for entity in added}
+        assert (FermaxDndSwitch in kinds) is expected
+        assert (FermaxNotificationSwitch in kinds) is expected
+        assert len(added) == (5 if expected else 3)
+
+
 class TestOpenDoorButton:
     """Per-door open button — the other path that opens a door."""
 
@@ -1442,7 +1467,7 @@ class TestSwitchStateReads:
 
         unique_ids = {entity.unique_id for entity in added}
         assert "test_dev_notifications" not in unique_ids
-        assert len(added) == 4
+        assert len(added) == 3
 
 
 class TestGenericSensorValues:
