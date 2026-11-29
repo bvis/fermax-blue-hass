@@ -423,6 +423,14 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
     async def setup_notifications(self, storage_path: Path) -> None:
         """Set up the FCM notification listener."""
         self._storage_path = storage_path
+        if not self._firebase_config:
+            _LOGGER.info(
+                "No Firebase credentials for device %s: doors and sensors work, "
+                "doorbell rings and live video are off",
+                self.pairing.device_id,
+            )
+            await self._load_last_photo()
+            return
         self.notification_listener = FermaxNotificationListener(
             hass=self.hass,
             notification_callback=self._handle_notification,

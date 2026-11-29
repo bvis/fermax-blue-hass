@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "API-Anmeldedaten",
-        "description": "Geben Sie die API- und Firebase-Anmeldedaten ein, die aus Ihrer Fermax Blue-App extrahiert wurden. Siehe die Integrationsdokumentation für Anweisungen.",
+        "description": "Geben Sie die API- und Firebase-Anmeldedaten ein, die aus Ihrer Fermax Blue-App extrahiert wurden. Siehe die Integrationsdokumentation für Anweisungen. Die fünf Firebase-Felder sind optional: Lass alle leer, um nur Türen und Sensoren einzurichten, ohne Klingelbenachrichtigungen und Live-Video.",
         "data": {
           "fermax_auth_url": "Fermax Auth URL",
           "fermax_base_url": "Fermax Base URL",
@@ -32,7 +32,7 @@
       },
       "reconfigure": {
         "title": "API-Zugangsdaten",
-        "description": "Ändere das Fermax-Konto oder die API- und Firebase-Zugangsdaten. Ein anderes Konto muss Zugriff auf dieselben Geräte haben (in der Fermax-Blue-App einladen); die Entitäts-IDs bleiben erhalten. Die Integration wird mit den neuen Werten neu geladen.",
+        "description": "Ändere das Fermax-Konto oder die API- und Firebase-Zugangsdaten. Ein anderes Konto muss Zugriff auf dieselben Geräte haben (in der Fermax-Blue-App einladen); die Entitäts-IDs bleiben erhalten. Die Integration wird mit den neuen Werten neu geladen. Die fünf Firebase-Felder sind optional: Lass alle leer, um nur Türen und Sensoren einzurichten, ohne Klingelbenachrichtigungen und Live-Video.",
         "data": {
           "username": "E-Mail",
           "password": "Passwort",
@@ -54,7 +54,8 @@
       "invalid_auth": "Ungültige Anmeldedaten. Bitte E-Mail und Passwort prüfen.",
       "invalid_url": "Fermax-URLs müssen gültige HTTPS-URLs sein.",
       "cannot_connect": "Verbindung zu Fermax Blue Servern nicht möglich.",
-      "no_devices": "Keine verknüpften Geräte in diesem Konto gefunden."
+      "no_devices": "Keine verknüpften Geräte in diesem Konto gefunden.",
+      "firebase_incomplete": "Fülle alle fünf Firebase-Felder aus oder lass alle fünf leer."
     },
     "abort": {
       "already_configured": "Dieses Konto ist bereits konfiguriert.",

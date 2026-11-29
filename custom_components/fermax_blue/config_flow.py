@@ -69,13 +69,37 @@ STEP_CREDENTIALS_SCHEMA = vol.Schema(
         vol.Required(CONF_FERMAX_AUTH_URL): str,
         vol.Required(CONF_FERMAX_BASE_URL): str,
         vol.Required(CONF_FERMAX_AUTH_BASIC): str,
-        vol.Required(CONF_FIREBASE_API_KEY): str,
-        vol.Required(CONF_FIREBASE_SENDER_ID): str,
-        vol.Required(CONF_FIREBASE_APP_ID): str,
-        vol.Required(CONF_FIREBASE_PROJECT_ID): str,
-        vol.Required(CONF_FIREBASE_PACKAGE_NAME): str,
+        vol.Optional(CONF_FIREBASE_API_KEY): str,
+        vol.Optional(CONF_FIREBASE_SENDER_ID): str,
+        vol.Optional(CONF_FIREBASE_APP_ID): str,
+        vol.Optional(CONF_FIREBASE_PROJECT_ID): str,
+        vol.Optional(CONF_FIREBASE_PACKAGE_NAME): str,
     }
 )
+
+_FIREBASE_FIELDS = (
+    CONF_FIREBASE_API_KEY,
+    CONF_FIREBASE_SENDER_ID,
+    CONF_FIREBASE_APP_ID,
+    CONF_FIREBASE_PROJECT_ID,
+    CONF_FIREBASE_PACKAGE_NAME,
+)
+
+
+def _firebase_errors(user_input: dict[str, Any]) -> dict[str, str]:
+    """Store the Firebase fields left empty as "" and refuse a partial set.
+
+    All five empty sets the integration up without push: doors and sensors
+    only. The form leaves an emptied field out, so without the "" a
+    reconfigure would keep the old value.
+    """
+    for field in _FIREBASE_FIELDS:
+        user_input[field] = str(user_input.get(field) or "").strip()
+    empty = [field for field in _FIREBASE_FIELDS if not user_input[field]]
+    if len(empty) == len(_FIREBASE_FIELDS):
+        return {}
+    return dict.fromkeys(empty, "firebase_incomplete")
+
 
 # Password optional: left empty, the stored one is kept (required only to switch account).
 STEP_RECONFIGURE_SCHEMA = vol.Schema(
@@ -110,13 +134,19 @@ class FermaxBlueConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Handle the API/Firebase credentials step."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            data = {**self._user_data, **user_input}
-            return await self._async_validate_and_create(data)
+            errors = _firebase_errors(user_input)
+            if not errors:
+                data = {**self._user_data, **user_input}
+                return await self._async_validate_and_create(data)
 
         return self.async_show_form(
             step_id="credentials",
-            data_schema=STEP_CREDENTIALS_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_CREDENTIALS_SCHEMA, user_input or {}
+            ),
+            errors=errors,
         )
 
     async def _async_try_login(self, data: dict[str, Any]) -> tuple[dict[str, str], list[Pairing]]:
@@ -228,9 +258,10 @@ class FermaxBlueConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             if not user_input.get(CONF_PASSWORD):
                 user_input.pop(CONF_PASSWORD, None)
+            errors = _firebase_errors(user_input)
             data = {**entry.data, **user_input}
             unique_id = data[CONF_USERNAME].lower()
-            if unique_id != entry.unique_id:
+            if not errors and unique_id != entry.unique_id:
                 if CONF_PASSWORD not in user_input:
                     errors[CONF_PASSWORD] = "invalid_auth"
                 else:

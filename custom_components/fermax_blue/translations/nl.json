@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "API-referenties",
-        "description": "Voer de API- en Firebase-referenties in die uit uw Fermax Blue-app zijn geëxtraheerd. Zie de integratiedocumentatie voor instructies.",
+        "description": "Voer de API- en Firebase-referenties in die uit uw Fermax Blue-app zijn geëxtraheerd. Zie de integratiedocumentatie voor instructies. De vijf Firebase-velden zijn optioneel: laat ze allemaal leeg om alleen deuren en sensoren in te stellen, zonder deurbelmeldingen of live video.",
         "data": {
           "fermax_auth_url": "Fermax Auth URL",
           "fermax_base_url": "Fermax Base URL",
@@ -32,7 +32,7 @@
       },
       "reconfigure": {
         "title": "API-gegevens",
-        "description": "Wijzig het Fermax-account of de API- en Firebase-gegevens. Een ander account moet toegang hebben tot dezelfde apparaten (nodig het uit via de Fermax Blue-app); entiteit-ID's blijven behouden. De integratie wordt opnieuw geladen met de nieuwe waarden.",
+        "description": "Wijzig het Fermax-account of de API- en Firebase-gegevens. Een ander account moet toegang hebben tot dezelfde apparaten (nodig het uit via de Fermax Blue-app); entiteit-ID's blijven behouden. De integratie wordt opnieuw geladen met de nieuwe waarden. De vijf Firebase-velden zijn optioneel: laat ze allemaal leeg om alleen deuren en sensoren in te stellen, zonder deurbelmeldingen of live video.",
         "data": {
           "username": "E-mail",
           "password": "Wachtwoord",
@@ -54,7 +54,8 @@
       "invalid_auth": "Ongeldige inloggegevens. Controleer uw e-mail en wachtwoord.",
       "invalid_url": "Fermax-URL's moeten geldige HTTPS-URL's zijn.",
       "cannot_connect": "Kan geen verbinding maken met Fermax Blue servers.",
-      "no_devices": "Geen gekoppelde apparaten gevonden op dit account."
+      "no_devices": "Geen gekoppelde apparaten gevonden op dit account.",
+      "firebase_incomplete": "Vul alle vijf Firebase-velden in of laat ze alle vijf leeg."
     },
     "abort": {
       "already_configured": "Dit account is al geconfigureerd.",

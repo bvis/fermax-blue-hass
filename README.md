@@ -103,6 +103,8 @@ The integration requires:
 - **Fermax API**: Auth URL, Base URL, Auth Basic header (OAuth client credentials)
 - **Firebase**: API Key, Sender ID, App ID, Project ID, Package Name
 
+The Firebase values are optional. Leave all five empty to set the integration up with doors and sensors only: doorbell rings, call events, photo on ring and live video need push, so they stay off. You can add the values later with **Reconfigure**.
+
 A `credentials.example.json` file is included as a template. Copy it to `credentials.json` and fill in your values.
 
 #### How to Obtain Credentials

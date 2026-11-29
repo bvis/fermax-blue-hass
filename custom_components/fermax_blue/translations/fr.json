@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Identifiants API",
-        "description": "Entrez les identifiants API et Firebase extraits de votre application Fermax Blue. Consultez la documentation de l'intégration pour les instructions.",
+        "description": "Entrez les identifiants API et Firebase extraits de votre application Fermax Blue. Consultez la documentation de l'intégration pour les instructions. Les cinq champs Firebase sont facultatifs : laissez-les tous vides pour ne configurer que les portes et les capteurs, sans notifications de sonnette ni vidéo en direct.",
         "data": {
           "fermax_auth_url": "Fermax Auth URL",
           "fermax_base_url": "Fermax Base URL",
@@ -32,7 +32,7 @@
       },
       "reconfigure": {
         "title": "Identifiants de l'API",
-        "description": "Changez le compte Fermax ou les identifiants de l'API et de Firebase. Un autre compte doit avoir accès aux mêmes appareils (invitez-le depuis l'application Fermax Blue) ; les ID des entités sont conservés. L'intégration se recharge avec les nouvelles valeurs.",
+        "description": "Changez le compte Fermax ou les identifiants de l'API et de Firebase. Un autre compte doit avoir accès aux mêmes appareils (invitez-le depuis l'application Fermax Blue) ; les ID des entités sont conservés. L'intégration se recharge avec les nouvelles valeurs. Les cinq champs Firebase sont facultatifs : laissez-les tous vides pour ne configurer que les portes et les capteurs, sans notifications de sonnette ni vidéo en direct.",
         "data": {
           "username": "E-mail",
           "password": "Mot de passe",
@@ -54,7 +54,8 @@
       "invalid_auth": "Identifiants invalides. Vérifiez votre e-mail et mot de passe.",
       "invalid_url": "Les URL Fermax doivent être des URL HTTPS valides.",
       "cannot_connect": "Impossible de se connecter aux serveurs Fermax Blue.",
-      "no_devices": "Aucun appareil associé trouvé sur ce compte."
+      "no_devices": "Aucun appareil associé trouvé sur ce compte.",
+      "firebase_incomplete": "Remplissez les cinq champs Firebase ou laissez-les tous vides."
     },
     "abort": {
       "already_configured": "Ce compte est déjà configuré.",

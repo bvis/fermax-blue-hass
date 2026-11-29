@@ -11,7 +11,7 @@
       },
       "credentials": {
         "title": "Credenciais API",
-        "description": "Insira as credenciais de API e Firebase extraídas da sua app Fermax Blue. Consulte a documentação da integração para instruções.",
+        "description": "Insira as credenciais de API e Firebase extraídas da sua app Fermax Blue. Consulte a documentação da integração para instruções. Os cinco campos Firebase são opcionais: deixe-os todos vazios para configurar apenas portas e sensores, sem avisos de campainha nem vídeo em direto.",
         "data": {
           "fermax_auth_url": "Fermax Auth URL",
           "fermax_base_url": "Fermax Base URL",
@@ -32,7 +32,7 @@
       },
       "reconfigure": {
         "title": "Credenciais da API",
-        "description": "Altera a conta Fermax ou as credenciais da API e do Firebase. Outra conta tem de ter acesso aos mesmos dispositivos (convida-a a partir da app Fermax Blue); os IDs das entidades mantêm-se. A integração é recarregada com os novos valores.",
+        "description": "Altera a conta Fermax ou as credenciais da API e do Firebase. Outra conta tem de ter acesso aos mesmos dispositivos (convida-a a partir da app Fermax Blue); os IDs das entidades mantêm-se. A integração é recarregada com os novos valores. Os cinco campos Firebase são opcionais: deixe-os todos vazios para configurar apenas portas e sensores, sem avisos de campainha nem vídeo em direto.",
         "data": {
           "username": "E-mail",
           "password": "Senha",
@@ -54,7 +54,8 @@
       "invalid_auth": "Credenciais inválidas. Verifique seu e-mail e senha.",
       "invalid_url": "Os URLs Fermax devem ser URLs HTTPS válidos.",
       "cannot_connect": "Não foi possível conectar aos servidores Fermax Blue.",
-      "no_devices": "Nenhum dispositivo vinculado encontrado nesta conta."
+      "no_devices": "Nenhum dispositivo vinculado encontrado nesta conta.",
+      "firebase_incomplete": "Preencha os cinco campos Firebase ou deixe os cinco vazios."
     },
     "abort": {
       "already_configured": "Esta conta já está configurada.",

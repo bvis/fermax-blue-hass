@@ -308,6 +308,21 @@ def _credentials_payload() -> dict:
     }
 
 
+_API_FIELDS = (CONF_FERMAX_AUTH_URL, CONF_FERMAX_BASE_URL, CONF_FERMAX_AUTH_BASIC)
+_FIREBASE_FIELDS = (
+    CONF_FIREBASE_API_KEY,
+    CONF_FIREBASE_SENDER_ID,
+    CONF_FIREBASE_APP_ID,
+    CONF_FIREBASE_PROJECT_ID,
+    CONF_FIREBASE_PACKAGE_NAME,
+)
+
+
+def _firebase_payload() -> dict:
+    """The five Firebase fields as the reconfigure form submits them."""
+    return {k: v for k, v in _credentials_payload().items() if k in _FIREBASE_FIELDS}
+
+
 def _make_flow():
     """Build a config flow with the HA plumbing stubbed out."""
     from unittest.mock import MagicMock
@@ -453,7 +468,7 @@ class TestReconfigureFlow:
     async def test_valid_credentials_update_the_entry(self, monkeypatch):
         _fake_login(monkeypatch)
         flow, entry = self._flow()
-        changes = {CONF_FIREBASE_API_KEY: "AIza-new"}
+        changes = {**_firebase_payload(), CONF_FIREBASE_API_KEY: "AIza-new"}
 
         result = await flow.async_step_reconfigure(changes)
 
@@ -464,10 +479,40 @@ class TestReconfigureFlow:
         flow.async_set_unique_id.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_emptied_firebase_fields_turn_push_off(self, monkeypatch):
+        """An emptied field is left out by the form: it must not keep its old value (#203)."""
+        _fake_login(monkeypatch)
+        flow, _ = self._flow()
+
+        result = await flow.async_step_reconfigure({CONF_USERNAME: "User@Example.com"})
+
+        assert result["type"] == "abort"
+        updates = flow.async_update_and_abort.call_args.kwargs["data_updates"]
+        assert {updates[field] for field in _FIREBASE_FIELDS} == {""}
+
+    @pytest.mark.asyncio
+    async def test_some_firebase_fields_are_refused(self, monkeypatch):
+        api_factory = _fake_login(monkeypatch)
+        flow, _ = self._flow()
+
+        result = await flow.async_step_reconfigure(
+            {CONF_USERNAME: "other@example.com", CONF_FIREBASE_API_KEY: "AIza-key"}
+        )
+
+        assert result["type"] == "form"
+        assert result["errors"][CONF_FIREBASE_SENDER_ID] == "firebase_incomplete"
+        api_factory.assert_not_called()
+        flow.async_set_unique_id.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_account_can_be_switched(self, monkeypatch):
         api_cls = _fake_login(monkeypatch)
         flow, entry = self._flow()
-        changes = {CONF_USERNAME: "Other@Example.com", CONF_PASSWORD: "other-secret"}
+        changes = {
+            CONF_USERNAME: "Other@Example.com",
+            CONF_PASSWORD: "other-secret",
+            **_firebase_payload(),
+        }
 
         result = await flow.async_step_reconfigure(changes)
 
@@ -504,6 +549,7 @@ class TestReconfigureFlow:
             {
                 CONF_USERNAME: "User@Example.com",
                 CONF_PASSWORD: "",
+                **_firebase_payload(),
                 CONF_FIREBASE_API_KEY: "AIza-new",
             }
         )
@@ -513,7 +559,11 @@ class TestReconfigureFlow:
         flow.async_update_and_abort.assert_called_once_with(
             entry,
             unique_id="user@example.com",
-            data_updates={CONF_USERNAME: "User@Example.com", CONF_FIREBASE_API_KEY: "AIza-new"},
+            data_updates={
+                CONF_USERNAME: "User@Example.com",
+                **_firebase_payload(),
+                CONF_FIREBASE_API_KEY: "AIza-new",
+            },
         )
 
     @pytest.mark.asyncio
@@ -542,7 +592,7 @@ class TestReconfigureFlow:
         _fake_login(monkeypatch)
         flow, _ = self._flow()
 
-        await flow.async_step_reconfigure({CONF_FIREBASE_API_KEY: "AIza-key"})
+        await flow.async_step_reconfigure(_firebase_payload())
 
         flow.async_update_and_abort.assert_called_once()
         flow.hass.config_entries.async_schedule_reload.assert_not_called()
@@ -552,7 +602,7 @@ class TestReconfigureFlow:
         _fake_login(monkeypatch)
         flow, entry = self._flow()
         entry.update_listeners = []
-        changes = {CONF_FIREBASE_API_KEY: "AIza-new"}
+        changes = {**_firebase_payload(), CONF_FIREBASE_API_KEY: "AIza-new"}
 
         result = await flow.async_step_reconfigure(changes)
 
@@ -590,6 +640,36 @@ class TestConfigFlowSteps:
 
         assert result["type"] == "form"
         assert result["step_id"] == "credentials"
+
+    @pytest.mark.asyncio
+    async def test_empty_firebase_fields_set_up_without_push(self, monkeypatch):
+        """Doors and sensors only (#203): the form leaves the five fields out."""
+        _fake_login(monkeypatch)
+        flow = _make_flow()
+        flow._user_data = {CONF_USERNAME: "user@example.com", CONF_PASSWORD: "secret"}
+        user_input = {k: v for k, v in _credentials_payload().items() if k in _API_FIELDS}
+
+        result = await flow.async_step_credentials(user_input)
+
+        assert result["type"] == "create_entry"
+        assert {result["data"][field] for field in _FIREBASE_FIELDS} == {""}
+
+    @pytest.mark.asyncio
+    async def test_some_firebase_fields_are_refused_without_calling_the_api(self, monkeypatch):
+        api_factory = _fake_login(monkeypatch)
+        flow = _make_flow()
+        flow.add_suggested_values_to_schema = MagicMock(side_effect=lambda schema, values: schema)
+        user_input = {k: v for k, v in _credentials_payload().items() if k in _API_FIELDS}
+        user_input[CONF_FIREBASE_API_KEY] = "AIza-key"
+        user_input[CONF_FIREBASE_SENDER_ID] = "  "
+
+        result = await flow.async_step_credentials(user_input)
+
+        assert result["type"] == "form"
+        assert result["errors"] == dict.fromkeys(
+            [f for f in _FIREBASE_FIELDS if f != CONF_FIREBASE_API_KEY], "firebase_incomplete"
+        )
+        api_factory.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_http_urls_are_rejected_without_calling_the_api(self, monkeypatch):
