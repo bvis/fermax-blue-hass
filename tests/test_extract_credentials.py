@@ -740,4 +740,5 @@ class TestOAuthFromPackage:
         monkeypatch.setattr(sys, "argv", ["extract", str(apk)])
         script_module.main()
         creds = json.loads((tmp_path / "credentials.json").read_text())
-        assert creds["fermax_auth_basic"].startswith("Basic ")
+        token = base64.b64encode(f"{quote_plus('client id')}:{quote_plus('s3cr+t')}".encode())
+        assert creds["fermax_auth_basic"] == f"Basic {token.decode()}"

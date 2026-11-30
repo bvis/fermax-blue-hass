@@ -956,7 +956,9 @@ def main() -> None:
             auth_basic_source = "the app package (OAUTH_CLIENT_ID/OAUTH_CLIENT_SECRET)"
             print("    OK")
         else:
-            print("    Not found (app 4.3.0 and earlier needs the app sources directory)")
+            print("    OAUTH_CLIENT_ID/OAUTH_CLIENT_SECRET not found in the package.")
+            print("    App 4.3.0 and earlier needs the app sources directory; for a newer")
+            print("    app, check the file is a complete Fermax Blue APK or XAPK.")
 
     # Report
     print()
