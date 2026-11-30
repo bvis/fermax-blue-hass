@@ -592,3 +592,136 @@ class TestUnverifiedAuthBasic:
         assert saved["fermax_auth_basic"].startswith("Basic ")
         assert "IGNORED" not in out
         assert "OAuthUtils.java + Urls.java" in out
+
+
+def _uleb(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _dex(classes: dict[str, list[tuple[str, object]]]) -> bytes:
+    """Build a minimal DEX whose classes declare static fields with constant values.
+
+    A value is a str (string constant), an int (4-byte int constant) or None
+    (null), enough to exercise the reader's skipping of non-string values.
+    """
+    names = sorted({n for fields in classes.values() for n, _ in fields} | set(classes))
+    names += sorted({v for fields in classes.values() for _, v in fields if isinstance(v, str)})
+    strings = list(dict.fromkeys(names))
+    sidx = {s: i for i, s in enumerate(strings)}
+    class_names = list(classes)
+    fields = [(c, n) for c in class_names for n, _ in classes[c]]
+
+    header_size = 0x70
+    string_ids_off = header_size
+    field_ids_off = string_ids_off + 4 * len(strings)
+    class_defs_off = field_ids_off + 8 * len(fields)
+    data = bytearray()
+    data_off = class_defs_off + 32 * len(class_names)
+
+    string_offs = []
+    for s in strings:
+        string_offs.append(data_off + len(data))
+        data += _uleb(len(s)) + s.encode() + b"\x00"
+
+    class_defs = bytearray()
+    field_index = 0
+    for ci, cname in enumerate(class_names):
+        cdata_off = data_off + len(data)
+        data += _uleb(len(classes[cname])) + _uleb(0) + _uleb(0) + _uleb(0)
+        for fi in range(len(classes[cname])):
+            data += _uleb(field_index if fi == 0 else 1) + _uleb(0x19)
+            field_index += 1
+        values_off = data_off + len(data)
+        data += _uleb(len(classes[cname]))
+        for _, value in classes[cname]:
+            if value is None:
+                data += bytes([0x1E])
+            elif isinstance(value, int):
+                data += bytes([(3 << 5) | 0x04]) + value.to_bytes(4, "little")
+            else:
+                data += bytes([(3 << 5) | 0x17]) + sidx[value].to_bytes(4, "little")
+        class_defs += ci.to_bytes(4, "little") + b"\x00" * 20
+        class_defs += cdata_off.to_bytes(4, "little") + values_off.to_bytes(4, "little")
+
+    field_ids = bytearray()
+    for cname, fname in fields:
+        field_ids += class_names.index(cname).to_bytes(2, "little") + b"\x00\x00"
+        field_ids += sidx[fname].to_bytes(4, "little")
+
+    header = bytearray(b"dex\n035\x00" + b"\x00" * (header_size - 8))
+    for off, value in (
+        (0x38, len(strings)),
+        (0x3C, string_ids_off),
+        (0x50, len(fields)),
+        (0x54, field_ids_off),
+        (0x60, len(class_names)),
+        (0x64, class_defs_off),
+    ):
+        header[off : off + 4] = value.to_bytes(4, "little")
+    ids = b"".join(o.to_bytes(4, "little") for o in string_offs)
+    return bytes(header) + ids + bytes(field_ids) + bytes(class_defs) + bytes(data)
+
+
+APP_CLASSES = {
+    "Lcom/other/lib/BuildConfig;": [("OAUTH_CLIENT_ID", "lib-id")],
+    "Lcom/fermax/blue/app/BuildConfig;": [
+        ("DEBUG", None),
+        ("VERSION_CODE", 772),
+        ("OAUTH_CLIENT_ID", "client id"),
+        ("OAUTH_CLIENT_SECRET", "s3cr+t"),
+        ("TRACING_BASIC_AUTH", "Basic " + "T" * 60),
+    ],
+}
+
+
+class TestOAuthFromPackage:
+    """Login values read straight from the app package (app 4.3.4+)."""
+
+    def test_reads_both_constants_from_the_class_declaring_them(self, script_module):
+        values = script_module._dex_static_strings(
+            _dex(APP_CLASSES), ("OAUTH_CLIENT_ID", "OAUTH_CLIENT_SECRET")
+        )
+        assert values == {"OAUTH_CLIENT_ID": "client id", "OAUTH_CLIENT_SECRET": "s3cr+t"}
+
+    def test_no_class_with_both_constants(self, script_module):
+        lib_only = {"Lcom/other/lib/BuildConfig;": APP_CLASSES["Lcom/other/lib/BuildConfig;"]}
+        assert script_module._dex_static_strings(_dex(lib_only), ("OAUTH_CLIENT_ID", "X")) == {}
+
+    def test_not_a_dex(self, script_module):
+        assert script_module._dex_static_strings(b"garbage", ("A",)) == {}
+
+    def test_apk_and_xapk(self, script_module, tmp_path: Path):
+        apk = tmp_path / "app.apk"
+        with zipfile.ZipFile(apk, "w") as zf:
+            zf.writestr("classes.dex", _dex({"Lx;": [("A", "a")]}))
+            zf.writestr("classes2.dex", _dex(APP_CLASSES))
+        xapk = tmp_path / "app.xapk"
+        with zipfile.ZipFile(xapk, "w") as zf:
+            zf.writestr("config.en.apk", b"small")
+            zf.write(apk, "com.fermax.blue.app.apk")
+        expected = ("client id", "s3cr+t")
+        assert script_module._extract_oauth_from_package(str(apk)) == expected
+        assert script_module._extract_oauth_from_package(str(xapk)) == expected
+
+    def test_main_builds_the_header_from_the_package(
+        self, script_module, tmp_path: Path, monkeypatch, capsys
+    ):
+        apk = tmp_path / "app.apk"
+        with zipfile.ZipFile(apk, "w") as zf:
+            zf.writestr("resources.arsc", b"\x00https://pro-duoxme.fermax.io\x00")
+            zf.writestr("classes.dex", _dex(APP_CLASSES))
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", ["extract", str(apk)])
+        script_module.main()
+        creds = json.loads((tmp_path / "credentials.json").read_text())
+        token = base64.b64encode(f"{quote_plus('client id')}:{quote_plus('s3cr+t')}".encode())
+        assert creds["fermax_auth_basic"] == f"Basic {token.decode()}"
+        assert "from the app package" in capsys.readouterr().out
