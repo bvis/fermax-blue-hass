@@ -211,11 +211,12 @@ def _base_apk(zf: zipfile.ZipFile) -> zipfile.ZipFile:
     """Return the APK holding the app code: the file itself or, for an XAPK, its base APK."""
     if any(name.endswith(".dex") for name in zf.namelist()):
         return zf
-    apks = [info for info in zf.infolist() if info.filename.endswith(".apk")]
-    if not apks:
-        return zf
-    largest = max(apks, key=lambda info: info.file_size)
-    return zipfile.ZipFile(io.BytesIO(zf.read(largest)))
+    for info in zf.infolist():
+        if info.filename.endswith(".apk"):
+            inner = zipfile.ZipFile(io.BytesIO(zf.read(info)))
+            if any(name.endswith(".dex") for name in inner.namelist()):
+                return inner
+    return zf
 
 
 def _extract_oauth_from_package(apk_path: str) -> tuple[str, str] | None:
@@ -927,16 +928,6 @@ def main() -> None:
         if possible.is_dir() and (possible / "sources").is_dir():
             sources_dir = str(possible)
 
-    if not sources_dir:
-        print("  Reading OAuth credentials from the app package...")
-        plaintext = _extract_oauth_from_package(target)
-        if plaintext:
-            creds["fermax_auth_basic"] = _build_basic_header(*plaintext)
-            auth_basic_source = "the app package (OAUTH_CLIENT_ID/OAUTH_CLIENT_SECRET)"
-            print("    OK")
-        else:
-            print("    Not found (app 4.3.0 and earlier needs the app sources directory)")
-
     if sources_dir:
         print("  Reading OAuth credentials from source...")
         oauth_candidates = _extract_oauth_candidates_from_source(sources_dir)
@@ -956,6 +947,16 @@ def main() -> None:
             print("    Not found or decryption failed")
             for line in _oauth_source_diagnostics(sources_dir):
                 print(f"      {line}")
+
+    if not creds["fermax_auth_basic"] and target_path.is_file():
+        print("  Reading OAuth credentials from the app package...")
+        plaintext = _extract_oauth_from_package(target)
+        if plaintext:
+            creds["fermax_auth_basic"] = _build_basic_header(*plaintext)
+            auth_basic_source = "the app package (OAUTH_CLIENT_ID/OAUTH_CLIENT_SECRET)"
+            print("    OK")
+        else:
+            print("    Not found (app 4.3.0 and earlier needs the app sources directory)")
 
     # Report
     print()

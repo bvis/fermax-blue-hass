@@ -703,9 +703,12 @@ class TestOAuthFromPackage:
         with zipfile.ZipFile(apk, "w") as zf:
             zf.writestr("classes.dex", _dex({"Lx;": [("A", "a")]}))
             zf.writestr("classes2.dex", _dex(APP_CLASSES))
+        split = tmp_path / "split.apk"
+        with zipfile.ZipFile(split, "w") as zf:
+            zf.writestr("resources.arsc", b"x" * (apk.stat().st_size * 2))
         xapk = tmp_path / "app.xapk"
         with zipfile.ZipFile(xapk, "w") as zf:
-            zf.writestr("config.en.apk", b"small")
+            zf.write(split, "config.xxhdpi.apk")
             zf.write(apk, "com.fermax.blue.app.apk")
         expected = ("client id", "s3cr+t")
         assert script_module._extract_oauth_from_package(str(apk)) == expected
@@ -725,3 +728,16 @@ class TestOAuthFromPackage:
         token = base64.b64encode(f"{quote_plus('client id')}:{quote_plus('s3cr+t')}".encode())
         assert creds["fermax_auth_basic"] == f"Basic {token.decode()}"
         assert "from the app package" in capsys.readouterr().out
+
+    def test_main_falls_back_to_the_package_when_sources_give_nothing(
+        self, script_module, tmp_path: Path, monkeypatch
+    ):
+        apk = tmp_path / "app.apk"
+        with zipfile.ZipFile(apk, "w") as zf:
+            zf.writestr("classes.dex", _dex(APP_CLASSES))
+        (tmp_path / "app" / "sources").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", ["extract", str(apk)])
+        script_module.main()
+        creds = json.loads((tmp_path / "credentials.json").read_text())
+        assert creds["fermax_auth_basic"].startswith("Basic ")
