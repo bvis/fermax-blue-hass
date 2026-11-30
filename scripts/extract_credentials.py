@@ -2,13 +2,14 @@
 """Extract API and Firebase credentials from the Fermax Blue Android APK.
 
 Usage:
-    python scripts/extract_credentials.py /path/to/fermax-blue.apk
+    python scripts/extract_credentials.py /path/to/fermax-blue.apk   (or .xapk)
     python scripts/extract_credentials.py /path/to/app-sources-dir/
     python scripts/extract_credentials.py --client-id <ID> --client-secret <SECRET>
 
 Extracts:
   - Firebase credentials from resources.arsc / google-services.json
-  - Fermax API URLs and OAuth client credentials from Java source
+  - Fermax API URLs and OAuth client credentials from the app package (4.3.4+)
+    or the app sources (any version)
 
 Output: a credentials.json file ready for use with the integration.
 """
@@ -16,6 +17,7 @@ Output: a credentials.json file ready for use with the integration.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import re
 import sys
@@ -75,8 +77,8 @@ def _has_monitoring_or_tracing_context(text: str) -> bool:
 def _extract_strings_from_arsc(apk_path: str) -> list[str]:
     """Extract printable strings from resources.arsc inside the APK."""
     try:
-        with zipfile.ZipFile(apk_path) as zf:
-            data = zf.read("resources.arsc")
+        with zipfile.ZipFile(apk_path) as outer:
+            data = _base_apk(outer).read("resources.arsc")
             return [
                 s.decode("ascii", errors="ignore")
                 for s in re.findall(rb"[A-Za-z0-9_./:@+ -]{8,300}", data)
@@ -89,7 +91,8 @@ def _extract_strings_from_dex(apk_path: str) -> list[str]:
     """Extract printable strings from DEX files inside the APK."""
     strings: list[str] = []
     try:
-        with zipfile.ZipFile(apk_path) as zf:
+        with zipfile.ZipFile(apk_path) as outer:
+            zf = _base_apk(outer)
             for name in zf.namelist():
                 if name.endswith(".dex"):
                     data = zf.read(name)
@@ -100,6 +103,138 @@ def _extract_strings_from_dex(apk_path: str) -> list[str]:
     except zipfile.BadZipFile:
         pass
     return strings
+
+
+def _uleb128(data: bytes, pos: int) -> tuple[int, int]:
+    """Decode an unsigned LEB128 value; return (value, next position)."""
+    value = shift = 0
+    while True:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value, pos
+        shift += 7
+
+
+def _skip_encoded_value(data: bytes, pos: int) -> int:
+    """Return the position after one DEX encoded_value."""
+    value_type, value_arg = data[pos] & 0x1F, data[pos] >> 5
+    pos += 1
+    if value_type == 0x1C:  # array
+        count, pos = _uleb128(data, pos)
+        for _ in range(count):
+            pos = _skip_encoded_value(data, pos)
+        return pos
+    if value_type == 0x1D:  # annotation
+        _, pos = _uleb128(data, pos)
+        count, pos = _uleb128(data, pos)
+        for _ in range(count):
+            _, pos = _uleb128(data, pos)
+            pos = _skip_encoded_value(data, pos)
+        return pos
+    if value_type in (0x1E, 0x1F):  # null, boolean: value lives in value_arg
+        return pos
+    return pos + value_arg + 1
+
+
+def _dex_static_strings(data: bytes, wanted: tuple[str, ...]) -> dict[str, str]:
+    """Read the string values of the static fields named in `wanted`.
+
+    Only a class declaring every wanted field counts, so a library constant
+    sharing one of the names is never picked up. Empty dict if none does.
+    """
+
+    def u32(off: int) -> int:
+        return int.from_bytes(data[off : off + 4], "little")
+
+    def string_at(idx: int) -> str:
+        _, pos = _uleb128(data, u32(string_ids_off + 4 * idx))
+        return data[pos : data.index(b"\x00", pos)].decode("utf-8", errors="replace")
+
+    if not data.startswith(b"dex\n") or len(data) < 0x70:
+        return {}
+    string_ids_size, string_ids_off = u32(0x38), u32(0x3C)
+    field_ids_size, field_ids_off = u32(0x50), u32(0x54)
+    class_defs_size, class_defs_off = u32(0x60), u32(0x64)
+
+    encoded = {name.encode() for name in wanted}
+    name_idx: dict[int, str] = {}
+    for idx in range(string_ids_size):
+        _, pos = _uleb128(data, u32(string_ids_off + 4 * idx))
+        raw = data[pos : pos + 64]
+        text = raw[: raw.find(b"\x00")] if b"\x00" in raw else b""
+        if text in encoded:
+            name_idx[idx] = text.decode()
+    if len(name_idx) < len(wanted):
+        return {}
+
+    # field index -> (class type index, wanted name)
+    fields: dict[int, tuple[int, str]] = {}
+    for idx in range(field_ids_size):
+        off = field_ids_off + 8 * idx
+        if u32(off + 4) in name_idx:
+            fields[idx] = (int.from_bytes(data[off : off + 2], "little"), name_idx[u32(off + 4)])
+    owners = {cls for cls, _ in fields.values()}
+
+    for idx in range(class_defs_size):
+        off = class_defs_off + 32 * idx
+        if u32(off) not in owners or not u32(off + 24) or not u32(off + 28):
+            continue
+        pos = u32(off + 24)  # class_data_off
+        static_count, pos = _uleb128(data, pos)
+        for _ in range(3):
+            _, pos = _uleb128(data, pos)
+        field_order: list[int] = []
+        field_idx = 0
+        for _ in range(static_count):
+            diff, pos = _uleb128(data, pos)
+            _, pos = _uleb128(data, pos)
+            field_idx += diff
+            field_order.append(field_idx)
+
+        found: dict[str, str] = {}
+        pos = u32(off + 28)  # static_values_off
+        value_count, pos = _uleb128(data, pos)
+        for field_idx in field_order[:value_count]:
+            value_type, value_arg = data[pos] & 0x1F, data[pos] >> 5
+            if field_idx in fields and value_type == 0x17:  # string
+                str_idx = int.from_bytes(data[pos + 1 : pos + value_arg + 2], "little")
+                found[fields[field_idx][1]] = string_at(str_idx)
+            pos = _skip_encoded_value(data, pos)
+        if set(found) == set(wanted):
+            return found
+    return {}
+
+
+def _base_apk(zf: zipfile.ZipFile) -> zipfile.ZipFile:
+    """Return the APK holding the app code: the file itself or, for an XAPK, its base APK."""
+    if any(name.endswith(".dex") for name in zf.namelist()):
+        return zf
+    for info in zf.infolist():
+        if info.filename.endswith(".apk"):
+            inner = zipfile.ZipFile(io.BytesIO(zf.read(info)))
+            if any(name.endswith(".dex") for name in inner.namelist()):
+                return inner
+    return zf
+
+
+def _extract_oauth_from_package(apk_path: str) -> tuple[str, str] | None:
+    """Read OAUTH_CLIENT_ID / OAUTH_CLIENT_SECRET straight from the app package (4.3.4+)."""
+    try:
+        with zipfile.ZipFile(apk_path) as outer:
+            apk = _base_apk(outer)
+            for name in apk.namelist():
+                if not name.endswith(".dex"):
+                    continue
+                values = _dex_static_strings(
+                    apk.read(name), ("OAUTH_CLIENT_ID", "OAUTH_CLIENT_SECRET")
+                )
+                if values:
+                    return values["OAUTH_CLIENT_ID"], values["OAUTH_CLIENT_SECRET"]
+    except (zipfile.BadZipFile, IndexError, ValueError):
+        pass
+    return None
 
 
 def _search_sources_dir(dir_path: str) -> list[str]:
@@ -813,6 +948,18 @@ def main() -> None:
             for line in _oauth_source_diagnostics(sources_dir):
                 print(f"      {line}")
 
+    if not creds["fermax_auth_basic"] and target_path.is_file():
+        print("  Reading OAuth credentials from the app package...")
+        plaintext = _extract_oauth_from_package(target)
+        if plaintext:
+            creds["fermax_auth_basic"] = _build_basic_header(*plaintext)
+            auth_basic_source = "the app package (OAUTH_CLIENT_ID/OAUTH_CLIENT_SECRET)"
+            print("    OK")
+        else:
+            print("    OAUTH_CLIENT_ID/OAUTH_CLIENT_SECRET not found in the package.")
+            print("    App 4.3.0 and earlier needs the app sources directory; for a newer")
+            print("    app, check the file is a complete Fermax Blue APK or XAPK.")
+
     # Report
     print()
     found = sum(1 for v in creds.values() if v)
@@ -838,17 +985,14 @@ def main() -> None:
         print("  credential and was not saved. APKs carry unrelated Basic headers for")
         print("  tracing/monitoring (TraceManagerOtelImpl, /monitoring/v1/traces, the")
         print("  TRACING_BASIC_AUTH constant), and the login endpoint answers")
-        print("  'invalid_client' for those. Extract the app sources and run this script")
-        print("  against the output directory: it reads OAuthUtils.java +")
-        print("  Urls.clientId()/clientSecret() (APK <= 4.3.0) or the")
-        print("  OAUTH_CLIENT_ID/OAUTH_CLIENT_SECRET constants in BuildConfig.java")
-        print("  (APK 4.3.4+).")
+        print("  'invalid_client' for those. On app 4.3.4 and later the login values are")
+        print("  read from the package itself; app 4.3.0 and earlier needs the app")
+        print("  sources directory (OAuthUtils.java + Urls.clientId()/clientSecret()).")
 
     if found < total:
         missing = [k for k, v in creds.items() if not v]
         print()
         print(f"Missing: {', '.join(missing)}")
-        print("Try running the script against the app sources directory instead.")
         print("See README.md for manual extraction instructions.")
 
     # Write output

@@ -111,30 +111,30 @@ A `credentials.example.json` file is included as a template. Copy it to `credent
 
 ##### Firebase credentials (from the app package)
 
-The Firebase credentials can be read automatically from the official Fermax Blue Android app package (APK):
+All eight values can be read automatically from the official Fermax Blue Android app package (APK):
 
-1. **Download the Fermax Blue APK** from your device or a trusted source (e.g., Softonic)
+1. **Download the Fermax Blue APK** from your device or a trusted source (e.g., Softonic). An `.xapk` bundle works too.
 2. **Run the extraction script:**
    ```bash
    make extract-credentials APK=/path/to/fermax-blue.apk
    ```
    Or directly: `python scripts/extract_credentials.py /path/to/fermax-blue.apk`
-3. The script extracts Firebase credentials from `resources.arsc` and API URLs from the binary. The OAuth `Basic` header is only generated from the app sources, so it needs a sources directory, either as the target itself or sitting alongside the app package.
+3. The script extracts Firebase credentials from `resources.arsc`, API URLs from the binary, and builds the OAuth `Basic` header from the login client id and secret stored in the package (app 4.3.4 and later; checked with 4.5.2).
 
-   Run against a bare app package and `fermax_auth_basic` is reported as missing. That is deliberate: `Basic` literals do exist in the binary, but they belong to telemetry, and the login endpoint answers `invalid_client` for them. The script names the one it found and explains why it did not keep it, rather than saving a header that cannot work.
+   It never uses a ready-made `Basic` literal from the binary: those belong to telemetry, and the login endpoint answers `invalid_client` for them. App 4.3.0 and earlier keep the login values encrypted, so for those versions the script needs the app sources directory instead of the package.
 
 The script reliably finds: `firebase_api_key`, `firebase_sender_id`, `firebase_app_id`, `firebase_project_id`, `firebase_package_name`, `fermax_auth_url`, and `fermax_base_url`.
 
 ##### OAuth client credentials (fermax_auth_basic)
 
-The OAuth `client_id` and `client_secret` are combined into the `Basic` auth header used for login. Where the app keeps them **depends on the app version**, and `scripts/extract_credentials.py` handles both layouts when a sources directory is available:
+The OAuth `client_id` and `client_secret` are combined into the `Basic` auth header used for login. Where the app keeps them **depends on the app version**, and `scripts/extract_credentials.py` handles both layouts:
 
-- **App 4.3.0 and earlier** keeps them encrypted.
-- **App 4.3.4 and later** keeps them as plain text.
+- **App 4.3.0 and earlier** keeps them encrypted: the script needs the app sources directory.
+- **App 4.3.4 and later** keeps them as plain text: the app package is enough.
 
 The encrypted layout is preferred when both are present. The production values should match the production URLs `oauth-pro-duoxme.fermax.io` and `pro-duoxme.fermax.io`.
 
-If the script cannot generate the header, it reports what it found in the sources directory. That tells you whether the app changed layout again or the sources were simply never scanned (running against the app package instead of the sources directory).
+If the script cannot generate the header from a sources directory, it reports what it found there. That tells you whether the app changed layout again.
 
 Do not use other `Basic` headers you may find in the app: the ones for telemetry (tracing, monitoring) are not the OAuth login and cause OAuth `invalid_client` errors. The script skips them for exactly this reason.
 
@@ -468,7 +468,7 @@ An intercom you unpaired from the account can be deleted on its own from its dev
 ### "Invalid credentials" error
 Make sure you're using the same email and password you use in the Fermax Blue mobile app. The password is case-sensitive.
 
-If Home Assistant logs show OAuth `invalid_client`, the problem is usually the OAuth client credentials (`fermax_auth_basic`), not your Fermax user email/password. Re-run the extraction against a sources directory so the script can generate the header from the real OAuth client id and secret. Do not use the `Basic` headers that belong to tracing or monitoring.
+If Home Assistant logs show OAuth `invalid_client`, the problem is usually the OAuth client credentials (`fermax_auth_basic`), not your Fermax user email/password. Re-run the extraction on the current app package so the script generates the header from the real OAuth client id and secret. Do not use the `Basic` headers that belong to tracing or monitoring.
 
 If logs show `invalid_grant` or Home Assistant reports `invalid_auth`, the problem is more likely the Fermax account credentials, account state, or an account without access to paired devices.
 
