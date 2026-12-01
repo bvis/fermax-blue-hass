@@ -6,19 +6,24 @@ query, headers and body of each call are checked, not just its return value.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
+import pytest
 
 from custom_components.fermax_blue.api import (
     AccessDoor,
     CallLogEntry,
     DeviceInfo,
     DivertResponse,
+    FermaxApiError,
+    FermaxAuthError,
     FermaxBlueApi,
     OpeningRecord,
     Pairing,
@@ -411,8 +416,6 @@ async def test_opening_history_request_and_records() -> None:
 
 
 async def test_auto_on_conflict_is_optional_for_switch_retry() -> None:
-    import pytest
-
     wire = _Wire(httpx.Response(409))
     assert await wire.api.auto_on("panel", "tok", "unit") is None
     assert len(wire.requests) == 1
@@ -428,3 +431,148 @@ async def test_auto_on_switch_does_not_propagate_other_client_errors() -> None:
     wire = _Wire(httpx.Response(403))
     assert await wire.api.auto_on("panel", "tok", "unit", raise_on_conflict=True) is None
     assert len(wire.requests) == 1
+
+
+_PASSWORD_FORM = (
+    b"grant_type=password&password=p%40ss%20w%26d%3D1&username=user%2Btag%40example.com"
+)
+
+
+def _refreshing_wire(*answers: httpx.Response) -> _Wire:
+    """An expired session holding a refresh token, saving new ones to a mock."""
+    wire = _Wire(*answers)
+    wire.api._token_expires_at = 0
+    wire.api._refresh_token = "rt/1+x"
+    wire.api._on_refresh_token = AsyncMock()
+    return wire
+
+
+async def test_expired_token_renews_with_the_refresh_grant_not_the_password() -> None:
+    wire = _refreshing_wire(
+        _json({"access_token": "tok-2", "expires_in": 600, "refresh_token": "rt/1+x"}),
+        _json([]),
+    )
+    await wire.api.get_pairings()
+
+    renew, call = wire.requests
+    assert str(renew.url) == AUTH_URL
+    assert renew.content == b"grant_type=refresh_token&refresh_token=rt/1%2Bx"
+    assert renew.headers["authorization"] == "Basic Y2xpZW50OnNlY3JldA=="
+    for name, value in APP_HEADERS.items():
+        assert renew.headers[name] == value
+    assert call.headers["authorization"] == "Bearer tok-2"
+    # Fermax sends the same refresh token back: nothing new to save
+    wire.api._on_refresh_token.assert_not_awaited()
+
+
+async def test_callers_at_the_same_time_share_one_renewal() -> None:
+    """Two renewals at once would be two logins and could race on the refresh token."""
+    wire = _refreshing_wire(
+        _json({"access_token": "tok-2", "expires_in": 600, "refresh_token": "rt/1+x"})
+    )
+    tokens = await asyncio.gather(wire.api.get_access_token(), wire.api.get_access_token())
+
+    assert tokens == ["tok-2", "tok-2"]
+    assert len(wire.requests) == 1
+
+
+async def test_password_login_keeps_and_saves_the_refresh_token() -> None:
+    wire = _Wire(_json({"access_token": "tok-9", "refresh_token": "rt-9"}), authenticated=False)
+    wire.api._on_refresh_token = AsyncMock()
+    await wire.api.authenticate()
+
+    assert wire.sent.content == _PASSWORD_FORM
+    assert wire.api._refresh_token == "rt-9"
+    wire.api._on_refresh_token.assert_awaited_once_with("rt-9")
+
+
+async def test_stored_refresh_token_is_used_before_any_password_login() -> None:
+    wire = _Wire(_json({"access_token": "tok-2", "refresh_token": "rt-0"}), authenticated=False)
+    wire.api._refresh_token = "rt-0"
+    assert await wire.api.authenticate() == "tok-2"
+    assert wire.sent.content == b"grant_type=refresh_token&refresh_token=rt-0"
+
+
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        _json({"error": "invalid_grant", "error_description": "Invalid refresh token"}, 400),
+        _json({"error": "invalid_token"}, 401),
+        httpx.Response(401),
+        httpx.Response(400, json={}),
+    ],
+)
+async def test_rejected_refresh_token_falls_back_to_the_password(
+    rejection: httpx.Response,
+) -> None:
+    wire = _refreshing_wire(rejection, _json({"access_token": "tok-3", "refresh_token": "rt-new"}))
+    assert await wire.api.authenticate() == "tok-3"
+
+    refresh, login = wire.requests
+    assert refresh.content.startswith(b"grant_type=refresh_token")
+    assert login.content == _PASSWORD_FORM
+    wire.api._on_refresh_token.assert_awaited_once_with("rt-new")
+
+
+async def test_password_rejected_after_the_refresh_token_still_asks_for_reauth() -> None:
+    wire = _refreshing_wire(httpx.Response(401), _json({"error": "invalid_grant"}, 400))
+    with pytest.raises(FermaxAuthError):
+        await wire.api.authenticate()
+    assert len(wire.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [httpx.Response(503, json={}), _json({"error": "server_error"}, 500), httpx.Response(502)],
+)
+async def test_server_failure_on_refresh_does_not_log_in_with_the_password(
+    failure: httpx.Response,
+) -> None:
+    wire = _refreshing_wire(failure)
+    with pytest.raises(FermaxApiError):
+        await wire.api.authenticate()
+    assert len(wire.requests) == 1
+    assert wire.api._refresh_token == "rt/1+x"
+
+
+async def test_network_error_on_refresh_does_not_log_in_with_the_password() -> None:
+    def _down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    wire = _refreshing_wire()
+    wire.api._client = httpx.AsyncClient(transport=httpx.MockTransport(_down))
+    with pytest.raises(httpx.ConnectError):
+        await wire.api.authenticate()
+    assert wire.api._refresh_token == "rt/1+x"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        _json({"error": "server_error", "error_description": "Bad token rt/1+x"}, 502),
+        httpx.Response(503, text="<html>refresh_token=rt/1+x token rt/1+x</html>"),
+    ],
+)
+async def test_refresh_token_never_reaches_the_log(
+    caplog: pytest.LogCaptureFixture, failure: httpx.Response
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.fermax_blue.api")
+    wire = _refreshing_wire(failure)
+    with pytest.raises(FermaxApiError) as error:
+        await wire.api.authenticate()
+    assert "status=503" in caplog.text or "server_error" in caplog.text
+    assert "rt/1+x" not in caplog.text
+    assert "rt/1+x" not in str(error.value)
+
+
+async def test_rejected_refresh_token_is_logged_without_the_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.fermax_blue.api")
+    wire = _refreshing_wire(
+        _json({"error": "invalid_grant", "error_description": "Invalid token: rt/1+x"}, 400),
+        _json({"access_token": "tok-3"}),
+    )
+    await wire.api.authenticate()
+    assert "Refresh token rejected (HTTP 400)" in caplog.text
+    assert "rt/1+x" not in caplog.text

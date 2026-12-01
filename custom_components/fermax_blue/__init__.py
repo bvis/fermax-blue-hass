@@ -30,6 +30,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.httpx_client import get_async_client
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from ._compat import vol
@@ -224,15 +225,35 @@ async def async_remove_config_entry_device(
     )
 
 
+def _auth_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, str]]:
+    """Where the entry's refresh token survives restarts (#207)."""
+    return Store(hass, 1, f"{DOMAIN}_auth_{entry.entry_id}")
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -> None:
+    """Delete the stored refresh token with the entry."""
+    await _auth_store(hass, entry).async_remove()
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -> bool:
     """Set up Fermax Blue from a config entry."""
+    username = entry.data[CONF_USERNAME]
+    auth_store = _auth_store(hass, entry)
+    stored = await auth_store.async_load() or {}
+
+    async def _save_refresh_token(token: str) -> None:
+        await auth_store.async_save({"username": username, "refresh_token": token})
+
     api = FermaxBlueApi(
-        entry.data[CONF_USERNAME],
+        username,
         entry.data[CONF_PASSWORD],
         client=get_async_client(hass),
         auth_url=entry.data[CONF_FERMAX_AUTH_URL],
         base_url=entry.data[CONF_FERMAX_BASE_URL],
         auth_basic=entry.data[CONF_FERMAX_AUTH_BASIC],
+        # A token from before a Reconfigure to another account must not be used
+        refresh_token=stored.get("refresh_token") if stored.get("username") == username else None,
+        on_refresh_token=_save_refresh_token,
     )
 
     try:

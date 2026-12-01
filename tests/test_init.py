@@ -25,6 +25,7 @@ from custom_components.fermax_blue import (
     _generate_tts_audio,
     async_migrate_entry,
     async_remove_config_entry_device,
+    async_remove_entry,
     async_setup,
     async_setup_entry,
     async_unload_entry,
@@ -79,6 +80,18 @@ def issue_registry():
     """The repairs registry needs a real hass; record the calls instead."""
     with patch(f"{MODULE}.ir") as ir:
         yield ir
+
+
+@pytest.fixture(autouse=True)
+def auth_store():
+    """The refresh token Store needs a real hass; keep it in memory."""
+    store = MagicMock()
+    store.async_load = AsyncMock(return_value=None)
+    store.async_save = AsyncMock()
+    store.async_remove = AsyncMock()
+    with patch(f"{MODULE}.Store", return_value=store) as store_cls:
+        store.cls = store_cls
+        yield store
 
 
 @pytest.fixture
@@ -253,6 +266,43 @@ class TestSetupEntry:
         assert args.kwargs["auth_basic"] == "Basic abc"
         mock_api.authenticate.assert_awaited_once()
         mock_api.get_pairings.assert_awaited_once()
+        assert args.kwargs["refresh_token"] is None
+
+    async def test_stored_refresh_token_is_handed_to_the_api(
+        self, mock_hass, entry, mock_api, auth_store
+    ):
+        auth_store.async_load.return_value = {
+            "username": "user@example.com",
+            "refresh_token": "rt-1",
+        }
+        _, api_cls, _, _ = await _run_setup(mock_hass, entry, mock_api, [_make_coordinator()])
+
+        assert auth_store.cls.call_args.args == (mock_hass, 1, f"{DOMAIN}_auth_entry_1")
+        assert api_cls.call_args.kwargs["refresh_token"] == "rt-1"
+
+    async def test_refresh_token_of_another_account_is_ignored(
+        self, mock_hass, entry, mock_api, auth_store
+    ):
+        auth_store.async_load.return_value = {"username": "old@example.com", "refresh_token": "rt"}
+        _, api_cls, _, _ = await _run_setup(mock_hass, entry, mock_api, [_make_coordinator()])
+
+        assert api_cls.call_args.kwargs["refresh_token"] is None
+
+    async def test_new_refresh_token_is_saved_with_the_account(
+        self, mock_hass, entry, mock_api, auth_store
+    ):
+        _, api_cls, _, _ = await _run_setup(mock_hass, entry, mock_api, [_make_coordinator()])
+
+        await api_cls.call_args.kwargs["on_refresh_token"]("rt-2")
+        auth_store.async_save.assert_awaited_once_with(
+            {"username": "user@example.com", "refresh_token": "rt-2"}
+        )
+
+    async def test_removing_the_entry_deletes_its_refresh_token(self, mock_hass, entry, auth_store):
+        await async_remove_entry(mock_hass, entry)
+
+        assert auth_store.cls.call_args.args == (mock_hass, 1, f"{DOMAIN}_auth_entry_1")
+        auth_store.async_remove.assert_awaited_once()
 
     async def test_coordinator_created_per_pairing_and_started(self, mock_hass, entry, mock_api):
         coordinator = _make_coordinator()

@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -202,11 +203,20 @@ class FermaxBlueApi:
         auth_url: str,
         base_url: str,
         auth_basic: str,
+        refresh_token: str | None = None,
+        on_refresh_token: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._username = username
         self._password = password
         self._access_token: str | None = None
+        # Renewing with it, not the password, keeps Fermax from alerting the
+        # account owner of a new device login on every renewal (#207)
+        self._refresh_token = refresh_token
+        self._on_refresh_token = on_refresh_token
         self._token_expires_at: float = 0
+        # One renewal at a time: two at once would mean two logins (two alerts)
+        # and could clear the refresh token while the other still uses it
+        self._auth_lock = asyncio.Lock()
         self._auth_url = auth_url
         self._base_url = base_url
         self._auth_basic = auth_basic
@@ -237,7 +247,7 @@ class FermaxBlueApi:
         return _truncate_for_log(
             _redact_sensitive_text(
                 response.text,
-                (self._username, self._password, self._auth_basic),
+                (self._username, self._password, self._auth_basic, self._refresh_token),
             )
         )
 
@@ -246,7 +256,7 @@ class FermaxBlueApi:
         error = str(data.get("error", "unknown_error"))
         description = _redact_sensitive_text(
             str(data.get("error_description") or ""),
-            (self._username, self._password, self._auth_basic),
+            (self._username, self._password, self._auth_basic, self._refresh_token),
         )
 
         if error == "invalid_client":
@@ -268,11 +278,28 @@ class FermaxBlueApi:
         }
 
     async def authenticate(self) -> str:
-        """Authenticate with Fermax Blue and return access token."""
+        """Get a new access token: refresh grant first, the password if Fermax refuses it."""
+        async with self._auth_lock:
+            return await self._authenticate()
+
+    async def _authenticate(self) -> str:
+        if self._refresh_token:
+            try:
+                return await self._request_token(
+                    f"grant_type=refresh_token&refresh_token={quote(self._refresh_token)}",
+                    refresh=True,
+                )
+            except FermaxAuthError as err:
+                _LOGGER.debug("%s, logging in with the password", err)
+                self._refresh_token = None
         username = quote(self._username)
         password = quote(self._password)
-        payload = f"grant_type=password&password={password}&username={username}"
+        return await self._request_token(
+            f"grant_type=password&password={password}&username={username}", refresh=False
+        )
 
+    async def _request_token(self, payload: str, *, refresh: bool) -> str:
+        """Post one grant to the OAuth endpoint and keep the tokens it returns."""
         headers = {
             "Authorization": self._auth_basic,
             "Content-Type": "application/x-www-form-urlencoded",
@@ -281,6 +308,10 @@ class FermaxBlueApi:
 
         client = await self._get_client()
         response = await client.post(self._auth_url, headers=headers, content=payload)
+        # Fermax refusing a refresh token, with or without an OAuth error body:
+        # the caller falls back to the password. A server failure does not.
+        if refresh and response.status_code in (400, 401):
+            raise FermaxAuthError(f"Refresh token rejected (HTTP {response.status_code})")
 
         content_type = response.headers.get("content-type", "unknown")
         try:
@@ -344,13 +375,22 @@ class FermaxBlueApi:
 
         self._access_token = data["access_token"]
         self._token_expires_at = time.time() + data.get("expires_in", 3600) - 60
+        new_refresh = data.get("refresh_token")
+        if new_refresh and new_refresh != self._refresh_token:
+            self._refresh_token = new_refresh
+            if self._on_refresh_token:
+                await self._on_refresh_token(new_refresh)
         _LOGGER.debug("Authenticated with Fermax Blue")
         return self._access_token
 
     async def _ensure_authenticated(self) -> None:
         """Ensure we have a valid token."""
-        if not self.is_authenticated:
-            await self.authenticate()
+        if self.is_authenticated:
+            return
+        async with self._auth_lock:
+            # Another caller may have renewed it while this one waited
+            if not self.is_authenticated:
+                await self._authenticate()
 
     async def get_access_token(self) -> str:
         """Return a fresh access token, re-authenticating if needed."""
