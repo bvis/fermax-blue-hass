@@ -6,6 +6,7 @@ query, headers and body of each call are checked, not just its return value.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -462,6 +463,17 @@ async def test_expired_token_renews_with_the_refresh_grant_not_the_password() ->
     assert call.headers["authorization"] == "Bearer tok-2"
     # Fermax sends the same refresh token back: nothing new to save
     wire.api._on_refresh_token.assert_not_awaited()
+
+
+async def test_callers_at_the_same_time_share_one_renewal() -> None:
+    """Two renewals at once would be two logins and could race on the refresh token."""
+    wire = _refreshing_wire(
+        _json({"access_token": "tok-2", "expires_in": 600, "refresh_token": "rt/1+x"})
+    )
+    tokens = await asyncio.gather(wire.api.get_access_token(), wire.api.get_access_token())
+
+    assert tokens == ["tok-2", "tok-2"]
+    assert len(wire.requests) == 1
 
 
 async def test_password_login_keeps_and_saves_the_refresh_token() -> None:

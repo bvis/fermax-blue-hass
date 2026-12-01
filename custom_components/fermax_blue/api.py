@@ -214,6 +214,9 @@ class FermaxBlueApi:
         self._refresh_token = refresh_token
         self._on_refresh_token = on_refresh_token
         self._token_expires_at: float = 0
+        # One renewal at a time: two at once would mean two logins (two alerts)
+        # and could clear the refresh token while the other still uses it
+        self._auth_lock = asyncio.Lock()
         self._auth_url = auth_url
         self._base_url = base_url
         self._auth_basic = auth_basic
@@ -276,6 +279,10 @@ class FermaxBlueApi:
 
     async def authenticate(self) -> str:
         """Get a new access token: refresh grant first, the password if Fermax refuses it."""
+        async with self._auth_lock:
+            return await self._authenticate()
+
+    async def _authenticate(self) -> str:
         if self._refresh_token:
             try:
                 return await self._request_token(
@@ -378,8 +385,12 @@ class FermaxBlueApi:
 
     async def _ensure_authenticated(self) -> None:
         """Ensure we have a valid token."""
-        if not self.is_authenticated:
-            await self.authenticate()
+        if self.is_authenticated:
+            return
+        async with self._auth_lock:
+            # Another caller may have renewed it while this one waited
+            if not self.is_authenticated:
+                await self._authenticate()
 
     async def get_access_token(self) -> str:
         """Return a fresh access token, re-authenticating if needed."""
