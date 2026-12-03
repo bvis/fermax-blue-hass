@@ -259,7 +259,8 @@ def _entry_api(
 async def async_remove_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -> None:
     """Tell Fermax to stop pushing to this install, then forget the refresh token."""
     auth_store = _auth_store(hass, entry)
-    fcm_token = await load_fcm_token(hass) if entry.data.get(CONF_FIREBASE_API_KEY) else None
+    # Firebase values cleared by a Reconfigure leave the earlier registration on
+    fcm_token = await load_fcm_token(hass)
     if fcm_token:
         api = _entry_api(hass, entry, auth_store, await auth_store.async_load() or {})
         try:

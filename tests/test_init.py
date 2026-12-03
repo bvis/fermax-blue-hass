@@ -312,6 +312,7 @@ class TestSetupEntry:
         """Only removal turns the token off, and a refusal doesn't stop the removal."""
         auth_store.async_load.return_value = {"username": "user@example.com", "refresh_token": "rt"}
         mock_api.register_app_token.side_effect = error
+        entry.data[CONF_FIREBASE_API_KEY] = ""  # cleared by a Reconfigure
         with (
             patch(f"{MODULE}.load_fcm_token", AsyncMock(return_value="fcm_tok")),
             patch(f"{MODULE}.get_async_client"),
