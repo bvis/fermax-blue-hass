@@ -1192,7 +1192,8 @@ class TestNotificationLifecycle:
         listener.register.assert_not_awaited()
         listener.start.assert_awaited_once()
 
-    async def test_stop_unregisters_token(self, full_coordinator, mock_api):
+    async def test_stop_keeps_the_push_token_active(self, full_coordinator, mock_api):
+        """A reload must not switch the token off and on again (#207)."""
         listener = MagicMock()
         listener.fcm_token = "fcm_tok"
         listener.stop = AsyncMock()
@@ -1200,42 +1201,12 @@ class TestNotificationLifecycle:
 
         await full_coordinator.stop_notifications()
 
-        mock_api.register_app_token.assert_awaited_once_with("fcm_tok", active=False)
-        listener.stop.assert_awaited_once()
-
-    @pytest.mark.parametrize(
-        "error",
-        [FermaxAuthError("invalid_grant"), httpx.ConnectError("no route")],
-        ids=["rejected password", "no connection"],
-    )
-    async def test_stop_survives_a_failed_token_deactivation(
-        self, full_coordinator, mock_api, error
-    ):
-        """An unload must not fail (and strand the entry) because Fermax can't be reached."""
-        listener = MagicMock()
-        listener.fcm_token = "fcm_tok"
-        listener.stop = AsyncMock()
-        full_coordinator.notification_listener = listener
-        mock_api.register_app_token.side_effect = error
-
-        await full_coordinator.stop_notifications()
-
+        mock_api.register_app_token.assert_not_called()
         listener.stop.assert_awaited_once()
 
     async def test_stop_without_listener_is_noop(self, full_coordinator, mock_api):
         await full_coordinator.stop_notifications()
         mock_api.register_app_token.assert_not_called()
-
-    async def test_stop_without_token_still_stops_listener(self, full_coordinator, mock_api):
-        listener = MagicMock()
-        listener.fcm_token = None
-        listener.stop = AsyncMock()
-        full_coordinator.notification_listener = listener
-
-        await full_coordinator.stop_notifications()
-
-        mock_api.register_app_token.assert_not_called()
-        listener.stop.assert_awaited_once()
 
 
 class TestHandleNotification:

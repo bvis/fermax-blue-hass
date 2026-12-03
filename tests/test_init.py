@@ -299,9 +299,30 @@ class TestSetupEntry:
         )
 
     async def test_removing_the_entry_deletes_its_refresh_token(self, mock_hass, entry, auth_store):
-        await async_remove_entry(mock_hass, entry)
+        with patch(f"{MODULE}.load_fcm_token", AsyncMock(return_value=None)):
+            await async_remove_entry(mock_hass, entry)
 
         assert auth_store.cls.call_args.args == (mock_hass, 1, f"{DOMAIN}_auth_entry_1")
+        auth_store.async_remove.assert_awaited_once()
+
+    @pytest.mark.parametrize("error", [None, FermaxAuthError("invalid_grant")])
+    async def test_removing_the_entry_deactivates_the_push_token(
+        self, mock_hass, entry, mock_api, auth_store, error
+    ):
+        """Only removal turns the token off, and a refusal doesn't stop the removal."""
+        auth_store.async_load.return_value = {"username": "user@example.com", "refresh_token": "rt"}
+        mock_api.register_app_token.side_effect = error
+        entry.data[CONF_FIREBASE_API_KEY] = ""  # cleared by a Reconfigure
+        with (
+            patch(f"{MODULE}.load_fcm_token", AsyncMock(return_value="fcm_tok")),
+            patch(f"{MODULE}.get_async_client"),
+            patch(f"{MODULE}.FermaxBlueApi", return_value=mock_api) as api_cls,
+        ):
+            await async_remove_entry(mock_hass, entry)
+
+        assert api_cls.call_args.kwargs["refresh_token"] == "rt"
+        mock_api.register_app_token.assert_awaited_once_with("fcm_tok", active=False)
+        mock_api.close.assert_awaited_once()
         auth_store.async_remove.assert_awaited_once()
 
     async def test_coordinator_created_per_pairing_and_started(self, mock_hass, entry, mock_api):

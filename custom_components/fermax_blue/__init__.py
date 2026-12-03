@@ -34,7 +34,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from ._compat import vol
-from .api import FermaxAuthError, FermaxBlueApi
+from .api import FermaxAuthError, FermaxBlueApi, describe_error
 from .const import (
     CONF_FERMAX_AUTH_BASIC,
     CONF_FERMAX_AUTH_URL,
@@ -56,6 +56,7 @@ from .const import (
 )
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
 from .media_source import is_allowed_media_path
+from .notification import load_fcm_token
 from .webrtc_bridge import FermaxWebRtcView
 
 _LOGGER = logging.getLogger(__name__)
@@ -230,21 +231,19 @@ def _auth_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[dict[str, str]
     return Store(hass, 1, f"{DOMAIN}_auth_{entry.entry_id}")
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -> None:
-    """Delete the stored refresh token with the entry."""
-    await _auth_store(hass, entry).async_remove()
-
-
-async def async_setup_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -> bool:
-    """Set up Fermax Blue from a config entry."""
+def _entry_api(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    auth_store: Store[dict[str, str]],
+    stored: dict[str, str],
+) -> FermaxBlueApi:
+    """Build the entry's API client, reusing its stored refresh token."""
     username = entry.data[CONF_USERNAME]
-    auth_store = _auth_store(hass, entry)
-    stored = await auth_store.async_load() or {}
 
     async def _save_refresh_token(token: str) -> None:
         await auth_store.async_save({"username": username, "refresh_token": token})
 
-    api = FermaxBlueApi(
+    return FermaxBlueApi(
         username,
         entry.data[CONF_PASSWORD],
         client=get_async_client(hass),
@@ -255,6 +254,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -
         refresh_token=stored.get("refresh_token") if stored.get("username") == username else None,
         on_refresh_token=_save_refresh_token,
     )
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -> None:
+    """Tell Fermax to stop pushing to this install, then forget the refresh token."""
+    auth_store = _auth_store(hass, entry)
+    # Firebase values cleared by a Reconfigure leave the earlier registration on
+    fcm_token = await load_fcm_token(hass)
+    if fcm_token:
+        api = _entry_api(hass, entry, auth_store, await auth_store.async_load() or {})
+        try:
+            await api.register_app_token(fcm_token, active=False)
+        except Exception as err:  # best effort: the entry goes away regardless
+            _LOGGER.debug("Could not deactivate the push token (%s)", describe_error(err))
+        finally:
+            await api.close()
+    await auth_store.async_remove()
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -> bool:
+    """Set up Fermax Blue from a config entry."""
+    auth_store = _auth_store(hass, entry)
+    api = _entry_api(hass, entry, auth_store, await auth_store.async_load() or {})
 
     try:
         await api.authenticate()

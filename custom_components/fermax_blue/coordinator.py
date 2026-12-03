@@ -488,23 +488,12 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
     async def stop_notifications(self) -> None:
         """Stop the notification listener.
 
-        Telling Fermax to stop pushing is best effort: it fails with a rejected
-        password or no connection, and neither may keep the entry from unloading.
+        Fermax keeps the push token active: switching it off and on again on
+        every reload or restart may be what makes the app warn of a new login
+        (#207). Only removing the entry turns it off.
         """
-        listener = self.notification_listener
-        if not listener:
-            return
-        try:
-            if listener.fcm_token:
-                await self.api.register_app_token(listener.fcm_token, active=False)
-        except Exception as err:
-            _LOGGER.debug(
-                "Could not deactivate the push token for device %s (%s)",
-                self.pairing.device_id,
-                describe_error(err),
-            )
-        finally:
-            await listener.stop()
+        if self.notification_listener:
+            await self.notification_listener.stop()
 
     async def ensure_notifications_running(self) -> None:
         """Watchdog hook: revive the FCM listener if it died."""

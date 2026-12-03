@@ -169,6 +169,21 @@ def _redact_notification(data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _token_of(credentials: dict[str, Any] | None) -> str | None:
+    """Return the push token in stored FCM credentials, if any."""
+    if not credentials:
+        return None
+    # Prefer FCM v2 registration token over legacy GCM token
+    token: str | None = credentials.get("fcm", {}).get("registration", {}).get("token")
+    return token or credentials.get("gcm", {}).get("token")
+
+
+async def load_fcm_token(hass: HomeAssistant) -> str | None:
+    """Return the push token this install registered, without starting a listener."""
+    store: Store[dict[str, Any]] = Store(hass, _FCM_STORAGE_VERSION, _FCM_STORAGE_KEY)
+    return _token_of(await store.async_load())
+
+
 class FermaxNotificationListener:
     """Manages Firebase Cloud Messaging for doorbell push notifications."""
 
@@ -204,16 +219,7 @@ class FermaxNotificationListener:
     @property
     def fcm_token(self) -> str | None:
         """Return the FCM registration token for push notifications."""
-        if self._credentials:
-            # Prefer FCM v2 registration token over legacy GCM token
-            fcm_reg = self._credentials.get("fcm", {}).get("registration", {})
-            token: str | None = fcm_reg.get("token")
-            if token:
-                return token
-            # Fallback to legacy GCM token
-            gcm_token: str | None = self._credentials.get("gcm", {}).get("token")
-            return gcm_token
-        return None
+        return _token_of(self._credentials)
 
     def _on_credentials_updated(self, new_creds: dict[str, Any]) -> None:
         """Handle FCM credentials update (sync callback from firebase_messaging).
