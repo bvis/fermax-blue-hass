@@ -1,8 +1,8 @@
 # Changelog
 
-## [1.2.0] - unreleased
+## [1.2.0] - 2026-12-03
 
-**No rush:** Home Assistant now hears when a doorbell call is answered on the monitor or the app, and Switch camera works on installations with two street panels. Install it whenever it suits you.
+**No rush:** Home Assistant now hears when a doorbell call is answered on the monitor or the app, Switch camera works on installations with two street panels, and the app warns of a new login far less often. Install it whenever it suits you.
 
 ### Added
 - **Set up without Firebase credentials (#203)** — the five Firebase fields of the setup form are now optional. Leave them all empty and the integration loads with doors and sensors only: doorbell rings, call events, photo on ring and live video need push, so they stay off. Add the values later with Reconfigure to turn them on. Requested by @patrikulus.
@@ -12,7 +12,7 @@
 ### Fixed
 - **Fewer "new device login" alerts in the Fermax Blue app (#207)** — the app warned the account owner of a login from a new Android device every two days and on every Home Assistant restart. The integration now keeps its session going instead of logging in with the password again. It also stops turning its push registration off and back on at every restart or reload; only removing the integration turns it off. Thanks to @dnih82 for the report and the pointer to the cause.
 - **The Do Not Disturb switch did nothing (#200)** — turning it on had no effect and it went back to off by itself a few minutes later. It works now, and it is renamed to "Mute calls in Home Assistant", which is what it does: Home Assistant stops getting the calls, like Do Not Disturb in the app does for one phone. The monitor and the other phones keep ringing; the monitor's own Do Not Disturb can only be set on the monitor. The entity id stays the same. If you have an automation that turns it on at night, Home Assistant will now miss the rings during those hours. Thanks to @azugaza for the report.
-- **Switch camera on installations with two street panels (#185)** — the intercom refused the change during a live view. Switch camera now ends the current view and starts a new one on the other panel, so the picture pauses for a few seconds while it changes. A doorbell call is never cut off by it. Installations with one panel work as before. Thanks to @dragners for finding the way and for the fix (#194).
+- **Switch camera on installations with two street panels (#185)** — the intercom refused the change during a live view. Switch camera now ends the current view and starts a new one on the other panel, so the picture pauses for a few seconds while it changes. If the intercom is still closing the previous view, it keeps trying for up to about 30 seconds; if it still can't, the camera stays off and the log says so. A doorbell call is never cut off by it. Installations with one panel work as before. Thanks to @dragners for finding the way and for the fix (#194).
 
 ## [1.1.1] - 2026-11-22
 
