@@ -1,8 +1,10 @@
 {
   "domain": "fermax_blue",
   "name": "Fermax Blue",
+  "categories": ["security_safety.doorbells_intercoms", "security_safety.locks_access"],
   "codeowners": ["@bvis"],
   "config_flow": true,
+  "connectivity": ["cloud"],
   "dependencies": ["http", "media_source"],
   "documentation": "https://github.com/bvis/fermax-blue-hass",
   "integration_type": "hub",
