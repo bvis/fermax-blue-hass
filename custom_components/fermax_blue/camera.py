@@ -49,8 +49,12 @@ async def async_setup_entry(
     coordinators = entry.runtime_data
     entities: list[Camera] = []
 
+    # Separate adapter keeps the original WebRTC camera's behavior intact.
+    from .homekit_camera import FermaxHomeKitCamera
+
     for coordinator in coordinators:
         entities.append(FermaxCamera(coordinator))
+        entities.append(FermaxHomeKitCamera(coordinator))
 
     async_add_entities(entities)
 
