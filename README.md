@@ -197,7 +197,7 @@ For each paired intercom device, the integration creates:
 | Entity | Type | Description |
 |--------|------|-------------|
 | `camera.<name>_visitor` | Camera | Live video with intercom audio over WebRTC (MJPEG also served); last frame as preview when idle |
-| `event.<name>_doorbell` | Event | Fires when someone rings the doorbell; the `door` attribute holds the calling panel's door key as the intercom sends it (`GENERAL`, `ZERO`, `UNSUPPORTED`...), to tell panels on the same monitor apart |
+| `event.<name>_doorbell` | Event | Fires when someone rings the doorbell; the `door` attribute holds the calling panel's door key as the intercom sends it (`GENERAL`, `ZERO`, `UNSUPPORTED`...), to tell panels on the same monitor apart; `room_id` identifies the call when Fermax sends it, the same value as on that call's later `event.<name>_call` events |
 | `event.<name>_call` | Event | Fires `call_attended` when a doorbell call is answered in the DuoxMe app, and `call_ended` when Fermax reports the call over. A call taken on the monitor is a `call_ended` with `reason: answered_on_monitor`, one nobody answered has `reason: missed`. `room_id` identifies the call when Fermax sends it |
 | `event.<name>_door_opened` | Event | Fires when a door is successfully opened |
 | `event.<name>_camera_on` | Event | Fires when camera preview / live stream starts |

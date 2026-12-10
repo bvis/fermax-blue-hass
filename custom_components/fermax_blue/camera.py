@@ -89,7 +89,7 @@ class FermaxCamera(FermaxBlueEntity, Camera):
             self.async_write_ha_state()
 
     @callback
-    def _on_doorbell_ring(self, _door: str | None) -> None:
+    def _on_doorbell_ring(self, _door: str | None, _room_id: str | None = None) -> None:
         """Handle doorbell ring - trigger image refresh."""
         self.async_write_ha_state()
 

@@ -643,11 +643,14 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
 
             # Per device, whatever door rang: the push's AccessDoorKey does not
             # match the door names of every pairing type (#97). The raw key still
-            # goes out with the ring so automations can tell panels apart (#115)
+            # goes out with the ring so automations can tell panels apart (#115),
+            # and so does the call's room, which names the panel when the key
+            # can't (#215) and matches the room_id of the call's later events
             async_dispatcher_send(
                 self.hass,
                 SIGNAL_DOORBELL_RING.format(self.pairing.device_id),
                 data.get("AccessDoorKey"),
+                room_id,
             )
 
             # Cancel previous reset timer if still pending

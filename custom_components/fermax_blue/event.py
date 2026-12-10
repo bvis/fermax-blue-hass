@@ -78,9 +78,10 @@ class FermaxDoorbellEvent(FermaxBlueEventEntity):
         )
 
     @callback
-    def _handle_event(self, door: str | None = None) -> None:
-        if door:
-            self._trigger_event("ring", {"door": door})
+    def _handle_event(self, door: str | None = None, room_id: str | None = None) -> None:
+        attrs = {k: v for k, v in (("door", door), ("room_id", room_id)) if v}
+        if attrs:
+            self._trigger_event("ring", attrs)
         else:
             self._trigger_event("ring")
         self.async_write_ha_state()

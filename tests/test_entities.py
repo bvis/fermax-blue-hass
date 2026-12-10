@@ -1219,6 +1219,18 @@ class TestEventEntities:
         entity._handle_event("UNSUPPORTED")
         entity._trigger_event.assert_called_once_with("ring", {"door": "UNSUPPORTED"})
 
+    def test_ring_carries_the_call_room(self, mock_coordinator):
+        # Two panels both UNSUPPORTED: the call's room still tells them apart (#215)
+        from custom_components.fermax_blue.event import FermaxDoorbellEvent
+
+        entity = self._make(FermaxDoorbellEvent, mock_coordinator)
+        entity._handle_event("UNSUPPORTED", "room1")
+        entity._trigger_event.assert_called_once_with(
+            "ring", {"door": "UNSUPPORTED", "room_id": "room1"}
+        )
+        entity._handle_event(None, "room2")
+        entity._trigger_event.assert_called_with("ring", {"room_id": "room2"})
+
     def test_call_event_fires_calls_taken_or_ended_elsewhere(self, mock_coordinator):
         # Its own entity: the doorbell event stays ring-only for existing automations (#197)
         from custom_components.fermax_blue.event import FermaxCallStatusEvent, FermaxDoorbellEvent

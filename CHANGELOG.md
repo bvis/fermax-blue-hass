@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.0] - unreleased
+
+**No rush:** the doorbell ring says which call it belongs to, so two panels that both report `UNSUPPORTED` can still be told apart. Install it whenever it suits you.
+
+### Added
+- **The doorbell ring carries the call's `room_id` (#215)** — `event.<name>_doorbell` now has a `room_id` attribute on a ring when Fermax sends one, the same value the call's later `call_attended` / `call_ended` events carry. On an installation where both street panels ring as `door: UNSUPPORTED`, it can tell them apart while the call is still ringing. Treat it as an opaque value: Fermax doesn't document its format. `door` is unchanged. Requested by @mattplate.
+- **Marketplace filters** — the integration now says it connects through the cloud and lists its categories, so it shows up when you filter the Marketplace by them.
+
 ## [1.2.0] - 2026-12-03
 
 **No rush:** Home Assistant now hears when a doorbell call is answered on the monitor or the app, Switch camera works on installations with two street panels, and the app warns of a new login far less often. Install it whenever it suits you.
