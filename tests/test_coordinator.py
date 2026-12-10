@@ -1259,13 +1259,15 @@ class TestHandleNotification:
         _close_coro_tasks(full_coordinator)
 
         dispatch, _ = self._fire(
-            full_coordinator, self._call_data(AccessDoorKey="ZERO"), persistent_id="ring1"
+            full_coordinator,
+            self._call_data(AccessDoorKey="ZERO", RoomId="room1"),
+            persistent_id="ring1",
         )
 
         assert full_coordinator.doorbell_ringing is True
         assert full_coordinator._photo_fetch_pending is True
         dispatch.assert_called_once_with(
-            full_coordinator.hass, SIGNAL_DOORBELL_RING.format("dev1"), "ZERO"
+            full_coordinator.hass, SIGNAL_DOORBELL_RING.format("dev1"), "ZERO", "room1"
         )
         # ACK falls back to the persistent id and flags the message as a call
         mock_api.ack_notification.assert_called_once_with("ring1", is_call=True)
