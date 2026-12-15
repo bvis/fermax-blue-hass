@@ -2028,10 +2028,10 @@ class TestSessionWiring:
             ]
             assert [call.kwargs["id"] for call in created] == ["t-video", "t-audio", "t-send"]
             assert device.createSendTransport.call_args.kwargs["sctpParameters"] is None
-            for call in created:
-                assert call.kwargs["iceParameters"] is env.ice_cls.return_value
-                assert call.kwargs["dtlsParameters"] is env.dtls_cls.return_value
-                assert call.kwargs["iceCandidates"] == [env.candidate_cls.return_value]
+            for c in created:
+                assert c.kwargs["iceParameters"] is env.ice_cls.return_value
+                assert c.kwargs["dtlsParameters"] is env.dtls_cls.return_value
+                assert c.kwargs["iceCandidates"] == [env.candidate_cls.return_value]
             names = ["video", "audio", "send"]
             assert [c.kwargs for c in env.ice_cls.call_args_list] == [
                 {"usernameFragment": f"u-{name}"} for name in names

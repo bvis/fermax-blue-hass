@@ -270,7 +270,7 @@ def _write_mp4(
         else:
             for index, jpeg in enumerate(jpegs):
                 image = Image.open(io.BytesIO(jpeg)).convert("RGB")
-                frame = av.VideoFrame.from_image(image).reformat(format="yuv420p")  # type: ignore[no-untyped-call]
+                frame = av.VideoFrame.from_image(image).reformat(format="yuv420p")  # type: ignore[no-untyped-call,unused-ignore]
                 frame.pts = index
                 frame.time_base = Fraction(1, 25)
                 out.mux(video.encode(frame))
@@ -281,13 +281,13 @@ def _write_mp4(
             start = int(audio_offset * rate)
             for index in range(0, len(samples), 1024):
                 chunk = samples[index : index + 1024]
-                frame = av.AudioFrame.from_ndarray(
+                aframe = av.AudioFrame.from_ndarray(
                     chunk.reshape(1, -1), format="s16", layout="mono"
                 )
-                frame.sample_rate = rate
-                frame.pts = start + index
-                frame.time_base = Fraction(1, rate)
-                out.mux(audio.encode(frame))
+                aframe.sample_rate = rate
+                aframe.pts = start + index
+                aframe.time_base = Fraction(1, rate)
+                out.mux(audio.encode(aframe))
             out.mux(audio.encode(None))
 
 

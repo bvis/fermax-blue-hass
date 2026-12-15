@@ -136,7 +136,7 @@ def _placeholder_frame(jpeg: bytes | None, progress: float | None = None) -> Any
             _LOGGER.debug("Unusable snapshot for the placeholder frame", exc_info=True)
     if progress is not None:
         draw_wake_progress(img, progress)
-    return av.VideoFrame.from_image(img).reformat(format="yuv420p")  # type: ignore[no-untyped-call]
+    return av.VideoFrame.from_image(img).reformat(format="yuv420p")  # type: ignore[no-untyped-call,unused-ignore]
 
 
 def _create_switchable_video_track(
