@@ -373,7 +373,8 @@ class FermaxBlueApi:
             )
             raise FermaxApiError("Fermax authentication response did not include access_token")
 
-        self._access_token = data["access_token"]
+        token: str = data["access_token"]
+        self._access_token = token
         self._token_expires_at = time.time() + data.get("expires_in", 3600) - 60
         new_refresh = data.get("refresh_token")
         if new_refresh and new_refresh != self._refresh_token:
@@ -381,7 +382,7 @@ class FermaxBlueApi:
             if self._on_refresh_token:
                 await self._on_refresh_token(new_refresh)
         _LOGGER.debug("Authenticated with Fermax Blue")
-        return self._access_token
+        return token
 
     async def _ensure_authenticated(self) -> None:
         """Ensure we have a valid token."""
