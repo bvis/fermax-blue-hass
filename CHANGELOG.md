@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.3.0] - unreleased
+## [1.3.0] - 2026-12-18
 
 **No rush:** the doorbell ring says which call it belongs to, so two panels that both report `UNSUPPORTED` can still be told apart. Install it whenever it suits you.
 
