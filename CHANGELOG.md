@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1] - unreleased
+
+**No rush:** the camera preview now works on WiFi monitors that list a street panel among their doors. Install it whenever it suits you.
+
+### Fixed
+- **Camera preview on WiFi monitors that list a street panel as a door (#221)** — the preview was asked through the street panel, which refused it, so the live view never started. It now goes to the monitor itself, as on any other WiFi monitor; monitors without WiFi keep going through the panel. Thanks @davidalvarezpulido for tracking it down and testing the fix.
+
 ## [1.3.0] - 2026-12-18
 
 **No rush:** the doorbell ring says which call it belongs to, so two panels that both report `UNSUPPORTED` can still be told apart. Install it whenever it suits you.
