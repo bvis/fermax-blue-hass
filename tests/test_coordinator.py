@@ -3,6 +3,7 @@
 import asyncio
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -1599,6 +1600,30 @@ class TestCameraPreviewLifecycle:
 
         mock_api.auto_on.assert_awaited_once_with("panel_1", "tok", "dev1")
 
+    @pytest.mark.parametrize(
+        ("subtype", "expected"),
+        [
+            # #221: a WiFi monitor answers itself; the panel it lists refuses (402).
+            ("WIFI", ("dev1", "tok", None)),
+            ("NOWIFI", ("panel_1", "tok", "dev1")),
+        ],
+    )
+    async def test_preview_target_depends_on_the_unit_having_wifi(
+        self, full_coordinator, mock_api, subtype, expected
+    ):
+        full_coordinator.notification_listener = MagicMock(fcm_token="tok")
+        full_coordinator.device_info = replace(
+            await mock_api.get_device_info("dev1"), subtype=subtype
+        )
+        full_coordinator.pairing.access_doors["street"] = AccessDoor(
+            "street", "street", {}, True, panel_id="panel_1"
+        )
+        mock_api.auto_on = AsyncMock(return_value=None)
+
+        await full_coordinator.start_camera_preview()
+
+        mock_api.auto_on.assert_awaited_once_with(*expected)
+
     async def test_failed_auto_on_leaves_camera_off(self, full_coordinator, mock_api):
         listener = MagicMock()
         listener.fcm_token = "tok"
@@ -2418,6 +2443,16 @@ class TestPanelSwitchByRestart:
         mock_api.auto_on.return_value = None
         assert await switching.change_video_source() is None
         assert mock_api.auto_on.await_count == 1
+
+    async def test_wifi_monitor_switches_source_inside_its_session(self, switching, mock_api):
+        """#221: its panels are never woken, so there is no other panel to restart on."""
+        switching.device_info = replace(await mock_api.get_device_info("dev1"), subtype="WIFI")
+        mock_api.change_video_source_incall = AsyncMock(return_value="switched")
+
+        assert await switching.change_video_source() == "switched"
+
+        mock_api.auto_on.assert_not_awaited()
+        switching.stop_stream.assert_not_awaited()
 
     @pytest.mark.parametrize("status", [403, 500])
     async def test_unexpected_http_error_is_not_retried(self, switching, mock_api, status):

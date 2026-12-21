@@ -780,8 +780,20 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
 
         return result
 
+    @property
+    def _wakes_itself(self) -> bool:
+        """Whether the unit answers a preview itself, as a WiFi monitor does.
+
+        Such a monitor can still list street panels as doors, and those refuse
+        a preview asked on its behalf (#221). Only a unit without a connection
+        of its own is woken through one (#165).
+        """
+        return bool(self.device_info and self.device_info.subtype == "WIFI")
+
     def _preview_panel_id(self) -> str | None:
         """Street panel to wake for a preview: the first visible panel door's, if any."""
+        if self._wakes_itself:
+            return None
         doors = [d for d in self.pairing.access_doors.values() if d.panel_id]
         doors.sort(key=lambda d: not d.visible)
         return doors[0].panel_id if doors else None
@@ -838,7 +850,7 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
                 if door.panel_id and door.visible
             )
         )
-        if len(panels) > 1:
+        if len(panels) > 1 and not self._wakes_itself:
             return await self._switch_panel_by_restart(panels)
 
         context = self._incall_context()
