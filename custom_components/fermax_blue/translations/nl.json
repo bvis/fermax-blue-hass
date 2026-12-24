@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} is geen Fermax Blue-entiteit."
+    },
+    "send_audio_failed": {
+      "message": "Het geluid kon niet op de intercom worden afgespeeld."
+    },
+    "dnd_failed": {
+      "message": "Het dempen van oproepen kon niet worden gewijzigd. Probeer het later opnieuw."
+    },
+    "photo_caller_failed": {
+      "message": "De instelling voor de bezoekersfoto kon niet worden gewijzigd. Probeer het later opnieuw."
     }
   },
   "services": {

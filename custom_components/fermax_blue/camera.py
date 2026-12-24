@@ -16,9 +16,16 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SIGNAL_DOORBELL_RING
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
-from .entity import FermaxBlueEntity
+from .entity import FermaxBlueEntity, action_errors
 from .streaming import draw_wake_progress
 from .webrtc_bridge import webrtc_stream_source
+
+try:
+    from homeassistant.components.camera import (  # type: ignore[attr-defined,unused-ignore]
+        CameraEntityCapabilities,
+    )
+except ImportError:  # Home Assistant before 2026.11
+    CameraEntityCapabilities = None  # type: ignore[assignment,misc,unused-ignore]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,6 +75,10 @@ class FermaxCamera(FermaxBlueEntity, Camera):
 
     _attr_translation_key = "visitor"
     _attr_supported_features = CameraEntityFeature.STREAM
+    if CameraEntityCapabilities is not None:
+        # The talk button of Home Assistant's own cards. They ask for the microphone
+        # only when it is pressed, so watching never answers the call.
+        _attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=True)
 
     def __init__(self, coordinator: FermaxBlueCoordinator) -> None:
         FermaxBlueEntity.__init__(self, coordinator)
@@ -189,7 +200,8 @@ class FermaxCamera(FermaxBlueEntity, Camera):
 
     async def async_turn_on(self) -> None:
         """Start live camera stream via auto-on + mediasoup."""
-        result = await self.coordinator.start_camera_preview()
+        with action_errors("camera_preview_failed"):
+            result = await self.coordinator.start_camera_preview()
         if not result:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="camera_preview_failed"

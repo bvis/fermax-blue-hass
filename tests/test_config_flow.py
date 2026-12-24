@@ -346,6 +346,15 @@ def _make_flow():
     return flow
 
 
+def _suggested(result) -> dict:
+    """The values a form comes prefilled with."""
+    suggested = {
+        str(field): (field.description or {}).get("suggested_value")
+        for field in result["data_schema"].schema
+    }
+    return {field: value for field, value in suggested.items() if value is not None}
+
+
 def _fake_login(monkeypatch, *, error=None, pairings=1):
     """Make FermaxBlueApi log in (or fail with error); return the API mock."""
     from custom_components.fermax_blue import config_flow
@@ -688,17 +697,34 @@ class TestConfigFlowSteps:
         api_factory.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_invalid_auth_is_reported_on_the_credentials_step(self, monkeypatch):
-        from custom_components.fermax_blue import config_flow
+    async def test_wrong_password_goes_back_to_it_and_keeps_the_rest(self, monkeypatch):
+        _fake_login(monkeypatch, error=FermaxAuthError("bad"))
+        flow = _make_flow()
+        payload = _credentials_payload()
+        account = {key: payload.pop(key) for key in (CONF_USERNAME, CONF_PASSWORD)}
+        await flow.async_step_user(account)
 
-        api = MagicMock()
-        api.authenticate = AsyncMock(side_effect=FermaxAuthError("bad"))
-        monkeypatch.setattr(config_flow, "FermaxBlueApi", MagicMock(return_value=api))
+        result = await flow.async_step_credentials(dict(payload))
 
-        result = await _make_flow()._async_validate_and_create(_credentials_payload())
+        assert result["step_id"] == "user"
+        assert result["errors"] == {"base": "invalid_auth"}
+        assert _suggested(result) == {CONF_USERNAME: account[CONF_USERNAME]}
+
+        result = await flow.async_step_user({**account, CONF_PASSWORD: "right"})
+        assert _suggested(result) == payload
+
+    @pytest.mark.asyncio
+    async def test_failed_connection_keeps_the_values_typed(self, monkeypatch):
+        _fake_login(monkeypatch, error=OSError("network down"))
+        flow = _make_flow()
+        payload = _credentials_payload()
+        flow._user_data = {key: payload.pop(key) for key in (CONF_USERNAME, CONF_PASSWORD)}
+
+        result = await flow.async_step_credentials(dict(payload))
 
         assert result["step_id"] == "credentials"
-        assert result["errors"] == {"base": "invalid_auth"}
+        assert result["errors"] == {"base": "cannot_connect"}
+        assert _suggested(result) == payload
 
     @pytest.mark.asyncio
     async def test_unexpected_errors_map_to_cannot_connect(self, monkeypatch):

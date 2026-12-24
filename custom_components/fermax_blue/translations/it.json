@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} non è un'entità Fermax Blue."
+    },
+    "send_audio_failed": {
+      "message": "Non è stato possibile riprodurre l'audio sul videocitofono."
+    },
+    "dnd_failed": {
+      "message": "Non è stato possibile modificare il silenziamento delle chiamate. Riprova più tardi."
+    },
+    "photo_caller_failed": {
+      "message": "Non è stato possibile modificare l'impostazione della foto visitatore. Riprova più tardi."
     }
   },
   "services": {

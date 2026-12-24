@@ -51,6 +51,12 @@
         "state": {
           "off": "mdi:cctv-off"
         }
+      },
+      "ring_photo": {
+        "default": "mdi:account-box",
+        "state": {
+          "off": "mdi:account-box-outline"
+        }
       }
     },
     "lock": {
@@ -81,6 +87,9 @@
     "event": {
       "doorbell": {
         "default": "mdi:doorbell-video"
+      },
+      "call": {
+        "default": "mdi:phone"
       },
       "door_opened": {
         "default": "mdi:door-open"

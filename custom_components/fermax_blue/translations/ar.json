@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} ليس كيانًا من Fermax Blue."
+    },
+    "send_audio_failed": {
+      "message": "تعذّر تشغيل الصوت على الإنتركم."
+    },
+    "dnd_failed": {
+      "message": "تعذّر تغيير كتم المكالمات. أعد المحاولة لاحقًا."
+    },
+    "photo_caller_failed": {
+      "message": "تعذّر تغيير إعداد صورة الزائر. أعد المحاولة لاحقًا."
     }
   },
   "services": {

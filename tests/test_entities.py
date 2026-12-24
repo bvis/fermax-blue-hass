@@ -1,9 +1,11 @@
 """Tests for entity platforms."""
 
 import asyncio
+import importlib
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -11,6 +13,8 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from custom_components.fermax_blue.api import (
     AccessDoor,
     DeviceInfo,
+    FermaxApiError,
+    FermaxAuthError,
     Pairing,
 )
 from custom_components.fermax_blue.coordinator import FermaxBlueCoordinator
@@ -1939,7 +1943,7 @@ class TestPlatformConventions:
             ("select", 0),
             ("number", 0),
             ("camera", 1),
-            ("button", 1),
+            ("button", 0),
             ("lock", 1),
             ("switch", 1),
         ],
@@ -1979,3 +1983,77 @@ class TestPlatformConventions:
             EntityCategory.DIAGNOSTIC
         )
         assert FermaxSensor(mock_coordinator, "last_call").entity_category is None
+
+
+_CLOUD_ERRORS = [
+    httpx.ConnectError("down"),
+    httpx.ReadTimeout("slow"),
+    FermaxApiError("html"),
+    FermaxAuthError("refused"),
+]
+
+
+class TestFailedActionsReachTheUser:
+    """A cloud call that fails says so in the user's language, on every entity."""
+
+    @pytest.mark.parametrize("error", _CLOUD_ERRORS, ids=lambda e: type(e).__name__)
+    @pytest.mark.parametrize(
+        ("module", "entity_class", "args", "action", "call", "key"),
+        [
+            ("lock", "FermaxDoorLock", ("G", "Gate"), "async_unlock", "open_door", "open_door"),
+            ("button", "FermaxOpenDoorButton", ("G", "Gate"), None, "open_door", "open_door"),
+            (
+                "button",
+                "FermaxCameraPreviewButton",
+                (),
+                None,
+                "start_camera_preview",
+                "camera_preview",
+            ),
+            ("button", "FermaxF1Button", (), None, "press_f1", "f1"),
+            ("button", "FermaxVideoSourceButton", (), None, "change_video_source", "video_source"),
+            ("button", "FermaxCallGuardButton", (), None, "call_guard", "call_guard"),
+            (
+                "camera",
+                "FermaxCamera",
+                (),
+                "async_turn_on",
+                "start_camera_preview",
+                "camera_preview",
+            ),
+        ],
+    )
+    async def test_action(
+        self, mock_coordinator, module, entity_class, args, action, call, key, error
+    ):
+        platform = importlib.import_module(f"custom_components.fermax_blue.{module}")
+        entity = getattr(platform, entity_class)(mock_coordinator, *args)
+        mock_coordinator.has_active_stream = True
+        setattr(mock_coordinator, call, AsyncMock(side_effect=error))
+
+        with pytest.raises(HomeAssistantError) as raised:
+            await getattr(entity, action or "async_press")()
+
+        assert raised.value.translation_key == f"{key}_failed"
+
+    @pytest.mark.parametrize("error", _CLOUD_ERRORS, ids=lambda e: type(e).__name__)
+    @pytest.mark.parametrize(
+        ("entity_class", "call", "key"),
+        [
+            ("FermaxDndSwitch", "set_dnd", "dnd_failed"),
+            ("FermaxPhotoCallerSwitch", "set_photo_caller", "photo_caller_failed"),
+        ],
+    )
+    async def test_switch_goes_back(self, mock_coordinator, entity_class, call, key, error):
+        platform = importlib.import_module("custom_components.fermax_blue.switch")
+        switch = getattr(platform, entity_class)(mock_coordinator)
+        mock_coordinator.dnd_enabled = True
+        shown = []
+        switch.async_write_ha_state = lambda: shown.append(switch.is_on)
+        setattr(mock_coordinator, call, AsyncMock(side_effect=error))
+
+        with pytest.raises(HomeAssistantError) as raised:
+            await switch.async_turn_off()
+
+        assert raised.value.translation_key == key
+        assert shown == [False, True]

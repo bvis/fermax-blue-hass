@@ -1,6 +1,7 @@
 """Tests for the Fermax Blue coordinator."""
 
 import asyncio
+import logging
 import threading
 import time
 from dataclasses import replace
@@ -68,6 +69,7 @@ def _entry(hass):
 def mock_api():
     """Return a mock API."""
     api = AsyncMock(spec=FermaxBlueApi)
+    api.register_app_token = AsyncMock(return_value=True)
     api.get_device_info = AsyncMock(
         return_value=DeviceInfo(
             device_id="dev1",
@@ -523,6 +525,52 @@ class TestOpenDoorFallback:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("door", "in_call"), [("street", True), ("garage", False)])
+    async def test_only_the_sessions_own_panel_opens_in_call(
+        self, coordinator, mock_api, door, in_call
+    ):
+        """The in-call request names no door, so another panel's door is opened directly."""
+        coordinator.pairing = replace(
+            coordinator.pairing,
+            access_doors={
+                "street": AccessDoor("street", "Street", {"block": 1}, True, "panel1"),
+                "garage": AccessDoor("garage", "Garage", {"block": 2}, True, "panel2"),
+            },
+        )
+        self._active_session(coordinator)
+        coordinator._session_target = ("panel1", "dev1")
+        mock_api.open_door_incall = AsyncMock(return_value=True)
+        mock_api.open_door = AsyncMock(return_value=True)
+
+        with patch("custom_components.fermax_blue.coordinator.async_dispatcher_send"):
+            assert await coordinator.open_door(door) is True
+
+        assert mock_api.open_door_incall.await_count == in_call
+        if not in_call:
+            mock_api.open_door.assert_awaited_once_with("dev1", {"block": 2}, "panel2")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("in_call_opens", [True, False])
+    async def test_monitor_that_lists_a_panel_door_still_opens_in_call(
+        self, coordinator, mock_api, in_call_opens
+    ):
+        """A WiFi monitor's session names the monitor, never one of its panels (#221)."""
+        coordinator.pairing = replace(
+            coordinator.pairing,
+            access_doors={"street": AccessDoor("street", "Street", {"block": 1}, True, "panel1")},
+        )
+        self._active_session(coordinator)
+        coordinator._session_target = ("dev1", "dev1")
+        mock_api.open_door_incall = AsyncMock(return_value=in_call_opens)
+        mock_api.open_door = AsyncMock(return_value=True)
+
+        with patch("custom_components.fermax_blue.coordinator.async_dispatcher_send"):
+            assert await coordinator.open_door("street") is True
+
+        mock_api.open_door_incall.assert_awaited_once()
+        assert mock_api.open_door.await_count == (not in_call_opens)
+
+    @pytest.mark.asyncio
     async def test_standard_endpoint_without_stream(self, coordinator, mock_api):
         coordinator._stream_session = None
         mock_api.open_door = AsyncMock(return_value=True)
@@ -973,6 +1021,19 @@ class TestAsyncUpdateData:
         assert threads
         assert threading.get_ident() not in threads
 
+    async def test_lost_connection_is_unavailable_not_an_error(self, full_coordinator, mock_api):
+        class _Unreachable(UpdateFailed):
+            """Stands in for the one of Home Assistant 2026.12."""
+
+        mock_api.get_device_info.side_effect = httpx.ConnectError("https://x/?token=secret")
+        with (
+            patch(
+                "custom_components.fermax_blue.coordinator.UpdateFailedUnreachable", _Unreachable
+            ),
+            pytest.raises(_Unreachable, match=r"cannot be reached: ConnectError$"),
+        ):
+            await full_coordinator._async_update_data()
+
     async def test_unexpected_error_raises_update_failed(self, full_coordinator, mock_api):
         mock_api.get_device_info.side_effect = ValueError("weird")
         with pytest.raises(UpdateFailed, match="Unexpected error"):
@@ -1053,7 +1114,7 @@ class TestNotificationLifecycle:
         self, full_coordinator, mock_api, tmp_path
     ):
         (tmp_path / "last_frame_dev1.jpg").write_bytes(b"persisted-frame")
-        listener = MagicMock()
+        listener = MagicMock(is_started=False)
         listener.register = AsyncMock(return_value="fcm_tok")
         listener.start = AsyncMock()
         with patch(
@@ -1194,6 +1255,63 @@ class TestNotificationLifecycle:
         assert await full_coordinator.start_notifications() is True
         listener.register.assert_awaited_once()
         listener.start.assert_awaited_once()
+
+    async def test_token_refused_by_fermax_is_retried(self, full_coordinator, mock_api):
+        """Listening goes on, and a retry must not reopen the replay grace period."""
+        listener = self._unregistered(full_coordinator)
+        mock_api.register_app_token.return_value = False
+        full_coordinator._push_retry_at = 0.0
+
+        await full_coordinator.ensure_notifications_running()
+
+        listener.start.assert_awaited_once()
+        assert full_coordinator._push_retry_at > time.monotonic()
+
+        started_at = full_coordinator._notification_start_time
+        mock_api.register_app_token.return_value = True
+        full_coordinator._push_retry_at = 0.0
+        await full_coordinator.ensure_notifications_running()
+
+        assert full_coordinator._push_retry_at is None
+        assert full_coordinator._notification_start_time == started_at
+
+    async def test_switch_turns_on_while_fermax_keeps_refusing_the_token(
+        self, full_coordinator, mock_api
+    ):
+        """The listener runs, so the switch is on; only the retry stays pending."""
+        from custom_components.fermax_blue.switch import FermaxNotificationSwitch
+
+        listener = self._unregistered(full_coordinator)
+        listener.wait_started = AsyncMock()
+        mock_api.register_app_token.return_value = False
+        full_coordinator._push_retry_at = time.monotonic() + 600
+        switch = FermaxNotificationSwitch(full_coordinator)
+        switch.async_write_ha_state = MagicMock()
+
+        await switch.async_turn_on()
+
+        listener.start.assert_awaited_once()
+        assert switch.is_on is True
+        switch.async_write_ha_state.assert_called_once()
+        assert full_coordinator._push_retry_at > time.monotonic()
+
+    async def test_refused_token_warns_once_until_it_is_accepted(
+        self, full_coordinator, mock_api, caplog
+    ):
+        self._unregistered(full_coordinator)
+
+        async def _retry(accepted):
+            caplog.clear()
+            mock_api.register_app_token.return_value = accepted
+            full_coordinator._push_retry_at = 0.0
+            await full_coordinator.ensure_notifications_running()
+            return [r.levelname for r in caplog.records if "did not accept" in r.message]
+
+        with caplog.at_level(logging.DEBUG):
+            assert await _retry(False) == ["WARNING"]
+            assert await _retry(False) == ["DEBUG"]
+            assert await _retry(True) == []
+            assert await _retry(False) == ["WARNING"]
 
     async def test_start_notifications_reports_a_failed_registration(self, full_coordinator):
         self._unregistered(full_coordinator, register_error=RuntimeError("boom"))

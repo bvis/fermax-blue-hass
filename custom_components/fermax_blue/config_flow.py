@@ -118,6 +118,7 @@ class FermaxBlueConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         """Initialize the config flow."""
         self._user_data: dict[str, Any] = {}
+        self._credentials: dict[str, Any] = {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Handle the initial step — user credentials."""
@@ -125,9 +126,16 @@ class FermaxBlueConfigFlow(ConfigFlow, domain=DOMAIN):
             self._user_data = user_input
             return await self.async_step_credentials()
 
+        return self._show_user_form({})
+
+    def _show_user_form(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """Ask for the account, keeping the e-mail already typed."""
         return self.async_show_form(
             step_id="user",
-            data_schema=STEP_USER_DATA_SCHEMA,
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_DATA_SCHEMA, {CONF_USERNAME: self._user_data.get(CONF_USERNAME)}
+            ),
+            errors=errors,
         )
 
     async def async_step_credentials(
@@ -136,15 +144,20 @@ class FermaxBlueConfigFlow(ConfigFlow, domain=DOMAIN):
         """Handle the API/Firebase credentials step."""
         errors: dict[str, str] = {}
         if user_input is not None:
+            self._credentials = user_input
             errors = _firebase_errors(user_input)
             if not errors:
                 data = {**self._user_data, **user_input}
                 return await self._async_validate_and_create(data)
 
+        return self._show_credentials_form(errors)
+
+    def _show_credentials_form(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """Ask for the API and Firebase values, keeping the ones already typed."""
         return self.async_show_form(
             step_id="credentials",
             data_schema=self.add_suggested_values_to_schema(
-                STEP_CREDENTIALS_SCHEMA, user_input or {}
+                STEP_CREDENTIALS_SCHEMA, self._credentials
             ),
             errors=errors,
         )
@@ -192,12 +205,10 @@ class FermaxBlueConfigFlow(ConfigFlow, domain=DOMAIN):
                 data=data,
             )
 
-        # On error, go back to credentials step to let user fix
-        return self.async_show_form(
-            step_id="credentials",
-            data_schema=STEP_CREDENTIALS_SCHEMA,
-            errors=errors,
-        )
+        # The e-mail and password are on the first form; the second keeps its values
+        if errors.get("base") == "invalid_auth":
+            return self._show_user_form(errors)
+        return self._show_credentials_form(errors)
 
     def _async_save(
         self,

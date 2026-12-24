@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} ist keine Fermax-Blue-Entität."
+    },
+    "send_audio_failed": {
+      "message": "Der Ton konnte nicht an der Türsprechanlage abgespielt werden."
+    },
+    "dnd_failed": {
+      "message": "Die Stummschaltung der Anrufe konnte nicht geändert werden. Versuche es später erneut."
+    },
+    "photo_caller_failed": {
+      "message": "Die Einstellung für das Besucherfoto konnte nicht geändert werden. Versuche es später erneut."
     }
   },
   "services": {

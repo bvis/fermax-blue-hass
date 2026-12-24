@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 API_TIMEOUT = 10.0
 MAX_RETRIES = 3
 RETRY_BACKOFF_BASE = 1.0
+RENEWAL_PAUSE = 3600.0  # seconds without a login after a new token is refused too
 AUTH_RESPONSE_LOG_BODY_LIMIT = 500
 
 
@@ -161,13 +162,13 @@ def _may_have_landed(exc: Exception) -> bool:
 
 def _is_retryable(exc: Exception, method: str) -> bool:
     """Return True if the exception is transient and worth retrying."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
     # A command the server may already have run must not be repeated: a
     # retried auto-on answers 409 while the first one is waking the intercom
-    if method != "get" and _may_have_landed(exc):
-        return False
-    if isinstance(exc, httpx.ConnectError | httpx.TimeoutException):
-        return True
-    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500
+    return method == "get" or isinstance(
+        exc, httpx.ConnectError | httpx.ConnectTimeout | httpx.PoolTimeout
+    )
 
 
 def describe_error(exc: BaseException) -> str:
@@ -189,6 +190,10 @@ class FermaxAuthError(Exception):
 
 class FermaxApiError(Exception):
     """Generic API error."""
+
+
+# Everything a call to the cloud can raise
+API_ERRORS = (httpx.HTTPError, FermaxApiError, FermaxAuthError)
 
 
 class FermaxBlueApi:
@@ -217,6 +222,7 @@ class FermaxBlueApi:
         # One renewal at a time: two at once would mean two logins (two alerts)
         # and could clear the refresh token while the other still uses it
         self._auth_lock = asyncio.Lock()
+        self._no_renewal_until = 0.0
         self._auth_url = auth_url
         self._base_url = base_url
         self._auth_basic = auth_basic
@@ -307,7 +313,9 @@ class FermaxBlueApi:
         }
 
         client = await self._get_client()
-        response = await client.post(self._auth_url, headers=headers, content=payload)
+        response = await client.post(
+            self._auth_url, headers=headers, content=payload, timeout=API_TIMEOUT
+        )
         # Fermax refusing a refresh token, with or without an OAuth error body:
         # the caller falls back to the password. A server failure does not.
         if refresh and response.status_code in (400, 401):
@@ -393,6 +401,12 @@ class FermaxBlueApi:
             if not self.is_authenticated:
                 await self._authenticate()
 
+    async def _replace_rejected_token(self, rejected: str | None) -> None:
+        """Log in again, unless another call already replaced the rejected token."""
+        async with self._auth_lock:
+            if self._access_token == rejected:
+                await self._authenticate()
+
     async def get_access_token(self) -> str:
         """Return a fresh access token, re-authenticating if needed."""
         await self._ensure_authenticated()
@@ -403,22 +417,37 @@ class FermaxBlueApi:
         await self._ensure_authenticated()
         client = await self._get_client()
         url = f"{self._base_url}{path}"
-        headers = self._get_auth_headers()
         last_exc: Exception | None = None
+        renewed = False
 
         for attempt in range(MAX_RETRIES + 1):
+            token = self._access_token
             try:
                 response: httpx.Response = await getattr(client, method)(
-                    url, headers=headers, **kwargs
+                    url, headers=self._get_auth_headers(), timeout=API_TIMEOUT, **kwargs
                 )
                 response.raise_for_status()
                 return response
-            except (
-                httpx.HTTPStatusError,
-                httpx.ConnectError,
-                httpx.TimeoutException,
-            ) as exc:
+            except (httpx.HTTPStatusError, httpx.TransportError) as exc:
                 last_exc = exc
+                # Fermax can revoke a token early. A 401 means nothing ran, so
+                # any call can be repeated, door openings included
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 401:
+                    if token != self._access_token and attempt < MAX_RETRIES:
+                        continue  # another call already logged in again: use its token
+                    if renewed:
+                        # The token is not the problem: don't log in on every call
+                        if time.monotonic() >= self._no_renewal_until:
+                            _LOGGER.warning(
+                                "Fermax answered 401 again after a new login: not logging "
+                                "in again because of a 401 for %d minutes",
+                                RENEWAL_PAUSE // 60,
+                            )
+                        self._no_renewal_until = time.monotonic() + RENEWAL_PAUSE
+                    elif time.monotonic() >= self._no_renewal_until and attempt < MAX_RETRIES:
+                        renewed = True
+                        await self._replace_rejected_token(token)
+                        continue
                 if not _is_retryable(exc, method) or attempt >= MAX_RETRIES:
                     raise
                 delay = RETRY_BACKOFF_BASE * (2**attempt)
