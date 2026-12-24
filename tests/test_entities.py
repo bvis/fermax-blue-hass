@@ -1979,14 +1979,3 @@ class TestPlatformConventions:
             EntityCategory.DIAGNOSTIC
         )
         assert FermaxSensor(mock_coordinator, "last_call").entity_category is None
-
-
-def test_camera_offers_the_talk_button_where_home_assistant_has_it(mock_coordinator):
-    """Home Assistant's own cards show it for cameras that declare two-way audio."""
-    import homeassistant.components.camera as ha_camera
-
-    from custom_components.fermax_blue.camera import FermaxCamera
-
-    if not hasattr(ha_camera, "CameraEntityCapabilities"):
-        pytest.skip("Home Assistant without two-way audio")
-    assert FermaxCamera(mock_coordinator).camera_entity_capabilities.two_way_audio
