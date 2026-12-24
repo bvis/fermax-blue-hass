@@ -68,6 +68,7 @@ def _entry(hass):
 def mock_api():
     """Return a mock API."""
     api = AsyncMock(spec=FermaxBlueApi)
+    api.register_app_token = AsyncMock(return_value=True)
     api.get_device_info = AsyncMock(
         return_value=DeviceInfo(
             device_id="dev1",
@@ -972,6 +973,19 @@ class TestAsyncUpdateData:
         assert threads
         assert threading.get_ident() not in threads
 
+    async def test_lost_connection_is_unavailable_not_an_error(self, full_coordinator, mock_api):
+        class _Unreachable(UpdateFailed):
+            """Stands in for the one of Home Assistant 2026.12."""
+
+        mock_api.get_device_info.side_effect = httpx.ConnectError("https://x/?token=secret")
+        with (
+            patch(
+                "custom_components.fermax_blue.coordinator.UpdateFailedUnreachable", _Unreachable
+            ),
+            pytest.raises(_Unreachable, match=r"cannot be reached: ConnectError$"),
+        ):
+            await full_coordinator._async_update_data()
+
     async def test_unexpected_error_raises_update_failed(self, full_coordinator, mock_api):
         mock_api.get_device_info.side_effect = ValueError("weird")
         with pytest.raises(UpdateFailed, match="Unexpected error"):
@@ -1052,7 +1066,7 @@ class TestNotificationLifecycle:
         self, full_coordinator, mock_api, tmp_path
     ):
         (tmp_path / "last_frame_dev1.jpg").write_bytes(b"persisted-frame")
-        listener = MagicMock()
+        listener = MagicMock(is_started=False)
         listener.register = AsyncMock(return_value="fcm_tok")
         listener.start = AsyncMock()
         with patch(
@@ -1179,6 +1193,25 @@ class TestNotificationLifecycle:
         assert await full_coordinator.start_notifications() is True
         listener.register.assert_awaited_once()
         listener.start.assert_awaited_once()
+
+    async def test_token_refused_by_fermax_is_retried(self, full_coordinator, mock_api):
+        """Listening goes on, and a retry must not reopen the replay grace period."""
+        listener = self._unregistered(full_coordinator)
+        mock_api.register_app_token.return_value = False
+        full_coordinator._push_retry_at = 0.0
+
+        await full_coordinator.ensure_notifications_running()
+
+        listener.start.assert_awaited_once()
+        assert full_coordinator._push_retry_at > time.monotonic()
+
+        started_at = full_coordinator._notification_start_time
+        mock_api.register_app_token.return_value = True
+        full_coordinator._push_retry_at = 0.0
+        await full_coordinator.ensure_notifications_running()
+
+        assert full_coordinator._push_retry_at is None
+        assert full_coordinator._notification_start_time == started_at
 
     async def test_start_notifications_reports_a_failed_registration(self, full_coordinator):
         self._unregistered(full_coordinator, register_error=RuntimeError("boom"))

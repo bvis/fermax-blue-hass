@@ -23,7 +23,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from ._compat import httpx
+from ._compat import UpdateFailedUnreachable, httpx
 from .api import (
     CallLogEntry,
     DeviceInfo,
@@ -356,6 +356,10 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
             raise ConfigEntryAuthFailed(f"Fermax rejected the credentials: {err}") from err
         except FermaxApiError as err:
             raise UpdateFailed(f"Error fetching device info: {err}") from err
+        except httpx.TransportError as err:
+            raise UpdateFailedUnreachable(
+                f"Fermax cannot be reached: {describe_error(err)}"
+            ) from err
         except Exception as err:
             raise UpdateFailed(f"Unexpected error: {err}") from err
 
@@ -455,8 +459,7 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         assert self.notification_listener is not None
         try:
             fcm_token = await self.notification_listener.register()
-            if fcm_token:
-                await self.api.register_app_token(fcm_token, active=True)
+            accepted = not fcm_token or await self.api.register_app_token(fcm_token, active=True)
         except Exception as err:
             self._push_retry_at = time.monotonic() + FCM_REGISTER_RETRY_INTERVAL
             _LOGGER.warning(
@@ -469,13 +472,23 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
             return False
         self._push_retry_at = None
         if fcm_token:
-            self._notification_start_time = time.monotonic()
+            if not self.notification_listener.is_started:
+                self._notification_start_time = time.monotonic()
             await self.notification_listener.start()
             _LOGGER.info(
                 "Notification listener started for device %s",
                 self.pairing.device_id,
             )
-        return True
+        if not accepted:
+            # Listen anyway: Fermax may still know the token from before
+            self._push_retry_at = time.monotonic() + FCM_REGISTER_RETRY_INTERVAL
+            _LOGGER.warning(
+                "Fermax did not accept the push token of device %s: doorbell "
+                "notifications may not arrive, retrying in %d minutes",
+                self.pairing.device_id,
+                FCM_REGISTER_RETRY_INTERVAL // 60,
+            )
+        return accepted
 
     async def start_notifications(self) -> bool:
         """Notifications switch: start the listener, registering first if that failed."""
