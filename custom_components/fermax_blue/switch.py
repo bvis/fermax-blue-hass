@@ -16,7 +16,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
-from .entity import FermaxBlueEntity
+from .entity import FermaxBlueEntity, action_errors
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -163,17 +163,22 @@ class FermaxDndSwitch(FermaxBlueEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable Do Not Disturb."""
-        self._optimistic_state = True
-        self.async_write_ha_state()
-        await self.coordinator.set_dnd(True)
-        self._optimistic_state = None
+        await self._async_set(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable Do Not Disturb."""
-        self._optimistic_state = False
+        await self._async_set(False)
+
+    async def _async_set(self, enabled: bool) -> None:
+        """Show the new state while the cloud call runs, then the real one."""
+        self._optimistic_state = enabled
         self.async_write_ha_state()
-        await self.coordinator.set_dnd(False)
-        self._optimistic_state = None
+        try:
+            with action_errors("dnd_failed"):
+                await self.coordinator.set_dnd(enabled)
+        finally:
+            self._optimistic_state = None
+            self.async_write_ha_state()
 
 
 class FermaxPhotoCallerSwitch(FermaxBlueEntity, SwitchEntity):
@@ -198,14 +203,19 @@ class FermaxPhotoCallerSwitch(FermaxBlueEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable photo caller."""
-        self._optimistic_state = True
-        self.async_write_ha_state()
-        await self.coordinator.set_photo_caller(True)
-        self._optimistic_state = None
+        await self._async_set(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable photo caller."""
-        self._optimistic_state = False
+        await self._async_set(False)
+
+    async def _async_set(self, enabled: bool) -> None:
+        """Show the new state while the cloud call runs, then the real one."""
+        self._optimistic_state = enabled
         self.async_write_ha_state()
-        await self.coordinator.set_photo_caller(False)
-        self._optimistic_state = None
+        try:
+            with action_errors("photo_caller_failed"):
+                await self.coordinator.set_photo_caller(enabled)
+        finally:
+            self._optimistic_state = None
+            self.async_write_ha_state()

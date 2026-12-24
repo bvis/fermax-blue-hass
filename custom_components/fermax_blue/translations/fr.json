@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} n'est pas une entité Fermax Blue."
+    },
+    "send_audio_failed": {
+      "message": "Le son n'a pas pu être diffusé sur l'interphone."
+    },
+    "dnd_failed": {
+      "message": "La coupure des appels n'a pas pu être modifiée. Réessayez plus tard."
+    },
+    "photo_caller_failed": {
+      "message": "Le réglage de la photo visiteur n'a pas pu être modifié. Réessayez plus tard."
     }
   },
   "services": {

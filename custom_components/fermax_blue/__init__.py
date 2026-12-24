@@ -210,10 +210,14 @@ async def _async_send_audio(call: ServiceCall) -> None:
             )
         tts_generated = True
 
-    await session.send_audio(audio_file)
-    if tts_generated:
-        with contextlib.suppress(OSError):
-            await asyncio.to_thread(Path(audio_file).unlink)
+    try:
+        sent = await session.send_audio(audio_file)
+    finally:
+        if tts_generated:
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(Path(audio_file).unlink)
+    if not sent:
+        raise HomeAssistantError(translation_domain=DOMAIN, translation_key="send_audio_failed")
 
 
 async def async_remove_config_entry_device(
@@ -297,7 +301,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FermaxBlueConfigEntry) -
     if entry.data.get(CONF_FIREBASE_API_KEY):
         firebase_config = {
             "firebase_api_key": entry.data[CONF_FIREBASE_API_KEY],
-            "firebase_sender_id": int(entry.data[CONF_FIREBASE_SENDER_ID]),
+            "firebase_sender_id": entry.data[CONF_FIREBASE_SENDER_ID],
             "firebase_app_id": entry.data[CONF_FIREBASE_APP_ID],
             "firebase_project_id": entry.data[CONF_FIREBASE_PROJECT_ID],
             "firebase_package_name": entry.data[CONF_FIREBASE_PACKAGE_NAME],
@@ -415,7 +419,8 @@ async def _async_options_updated(hass: HomeAssistant, entry: FermaxBlueConfigEnt
     """Handle an entry update: reload on new account data, else apply options hot."""
     coordinators = entry.runtime_data
     # Reauth and Reconfigure only save; reloading is this listener's job (HA 2026.12).
-    if any(coordinator.config_entry_data != dict(entry.data) for coordinator in coordinators):
+    # An account without intercoms has nothing to compare or to update: reload too.
+    if not coordinators or any(c.config_entry_data != dict(entry.data) for c in coordinators):
         hass.config_entries.async_schedule_reload(entry.entry_id)
         return
 

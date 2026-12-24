@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .api import API_ERRORS
 from .const import DOMAIN, MANUFACTURER
 from .coordinator import FermaxBlueCoordinator
+
+
+@contextmanager
+def action_errors(translation_key: str, **placeholders: str) -> Iterator[None]:
+    """Tell the user an action failed when its call to the cloud does."""
+    try:
+        yield
+    except API_ERRORS as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=translation_key,
+            translation_placeholders=placeholders,
+        ) from err
 
 
 class FermaxBlueEntity(CoordinatorEntity[FermaxBlueCoordinator]):

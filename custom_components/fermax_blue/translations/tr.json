@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} bir Fermax Blue varlığı değil."
+    },
+    "send_audio_failed": {
+      "message": "Ses interkomda çalınamadı."
+    },
+    "dnd_failed": {
+      "message": "Aramaların sessize alınması değiştirilemedi. Daha sonra tekrar dene."
+    },
+    "photo_caller_failed": {
+      "message": "Ziyaretçi fotoğrafı ayarı değiştirilemedi. Daha sonra tekrar dene."
     }
   },
   "services": {

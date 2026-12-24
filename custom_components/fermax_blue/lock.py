@@ -13,7 +13,7 @@ from homeassistant.helpers.event import async_call_later
 
 from .const import DOMAIN
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
-from .entity import FermaxBlueEntity
+from .entity import FermaxBlueEntity, action_errors
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,7 +65,8 @@ class FermaxDoorLock(FermaxBlueEntity, LockEntity):
 
     async def async_unlock(self, **kwargs: Any) -> None:
         """Unlock (open) the door."""
-        success = await self.coordinator.open_door(self._door_name)
+        with action_errors("open_door_failed", door=self._door_title):
+            success = await self.coordinator.open_door(self._door_name)
         if not success:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
