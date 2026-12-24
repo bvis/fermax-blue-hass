@@ -1131,8 +1131,11 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
                 await asyncio.sleep(1)  # Extra delay for audio transport
                 if await session.send_audio(self._auto_response_file):
                     _LOGGER.info("Auto-response sent: %s", self._auto_response_file)
+                else:
+                    _LOGGER.warning("Auto-response not sent: the audio could not be played")
                 return
             await asyncio.sleep(0.5)
+        _LOGGER.warning("Auto-response not sent: the call's video did not start in time")
 
     async def stop_stream(self) -> None:
         """Stop the current video stream session."""

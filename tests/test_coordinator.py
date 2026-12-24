@@ -1940,7 +1940,7 @@ class TestAutoRespond:
         call.send_audio.assert_awaited_once_with("/config/answer.mp3")
         assert sleep.await_count == 2  # one poll, then the audio transport delay
 
-    async def test_gives_up_when_stream_never_starts(self, full_coordinator):
+    async def test_gives_up_when_stream_never_starts(self, full_coordinator, caplog):
         full_coordinator._stream_session = None
         full_coordinator._auto_response_file = "/config/answer.mp3"
 
@@ -1950,6 +1950,17 @@ class TestAutoRespond:
             await full_coordinator._auto_respond()
 
         assert sleep.await_count == 20  # polled the whole window, then bailed
+        assert "Auto-response not sent" in caplog.text
+
+    async def test_audio_that_did_not_play_is_reported(self, full_coordinator, caplog):
+        session = MagicMock(is_active=True, send_audio=AsyncMock(return_value=False))
+        full_coordinator._stream_session = session
+        full_coordinator._auto_response_file = "/config/answer.mp3"
+
+        with patch("custom_components.fermax_blue.coordinator.asyncio.sleep", new=AsyncMock()):
+            await full_coordinator._auto_respond()
+
+        assert "Auto-response not sent" in caplog.text
 
 
 class TestPositiveInt:
