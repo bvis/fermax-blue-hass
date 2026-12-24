@@ -435,6 +435,12 @@ class FermaxBlueApi:
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 401:
                     if renewed:
                         # The token is not the problem: don't log in on every call
+                        if time.monotonic() >= self._no_renewal_until:
+                            _LOGGER.warning(
+                                "Fermax answered 401 again after a new login: not logging "
+                                "in again because of a 401 for %d minutes",
+                                RENEWAL_PAUSE // 60,
+                            )
                         self._no_renewal_until = time.monotonic() + RENEWAL_PAUSE
                     elif time.monotonic() >= self._no_renewal_until and attempt < MAX_RETRIES:
                         renewed = True

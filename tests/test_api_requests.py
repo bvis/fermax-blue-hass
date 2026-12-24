@@ -20,6 +20,7 @@ import pytest
 
 from custom_components.fermax_blue.api import (
     API_TIMEOUT,
+    RENEWAL_PAUSE,
     AccessDoor,
     CallLogEntry,
     DeviceInfo,
@@ -607,6 +608,30 @@ async def test_a_call_refused_with_the_new_token_too_is_not_repeated_again() -> 
     with pytest.raises(httpx.HTTPStatusError):
         await wire.api.get_pairings()
     assert len(wire.requests) == 4
+
+
+async def test_logins_resume_when_the_pause_is_over(caplog: pytest.LogCaptureFixture) -> None:
+    wire = _Wire(httpx.Response(401), _json({"access_token": "tok-2"}), httpx.Response(401))
+    with pytest.raises(httpx.HTTPStatusError), caplog.at_level(logging.WARNING):
+        await wire.api.get_pairings()
+    # Said once, when the pause starts, and without the token or the account
+    (warning,) = caplog.messages
+    assert "401" in warning
+    assert "tok-" not in warning
+    assert "example.com" not in warning
+
+    caplog.clear()
+    wire._answers = [httpx.Response(401)]
+    with pytest.raises(httpx.HTTPStatusError):
+        await wire.api.get_pairings()
+    assert caplog.messages == []
+
+    # The clock moves past the pause: a 401 renews the session again
+    wire.api._no_renewal_until -= RENEWAL_PAUSE
+    wire.requests.clear()
+    wire._answers = [httpx.Response(401), _json({"access_token": "tok-3"}), _json([])]
+    assert await wire.api.get_pairings() == []
+    assert _authorizations(wire) == ["Bearer tok-2", "Bearer tok-3"]
 
 
 async def test_calls_refused_together_log_in_once() -> None:
