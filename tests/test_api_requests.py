@@ -602,6 +602,11 @@ async def test_a_call_refused_with_the_new_token_too_is_not_repeated_again() -> 
     with pytest.raises(httpx.HTTPStatusError):
         await wire.api.get_pairings()
     assert len(wire.requests) == 3
+    # The login didn't help, so the next poll doesn't log in again
+    wire._answers = [httpx.Response(401)]
+    with pytest.raises(httpx.HTTPStatusError):
+        await wire.api.get_pairings()
+    assert len(wire.requests) == 4
 
 
 async def test_calls_refused_together_log_in_once() -> None:

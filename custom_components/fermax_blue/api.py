@@ -23,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 API_TIMEOUT = 10.0
 MAX_RETRIES = 3
 RETRY_BACKOFF_BASE = 1.0
+RENEWAL_PAUSE = 3600.0  # seconds without a login after a new token is refused too
 AUTH_RESPONSE_LOG_BODY_LIMIT = 500
 
 
@@ -221,6 +222,7 @@ class FermaxBlueApi:
         # One renewal at a time: two at once would mean two logins (two alerts)
         # and could clear the refresh token while the other still uses it
         self._auth_lock = asyncio.Lock()
+        self._no_renewal_until = 0.0
         self._auth_url = auth_url
         self._base_url = base_url
         self._auth_basic = auth_basic
@@ -430,15 +432,14 @@ class FermaxBlueApi:
                 last_exc = exc
                 # Fermax can revoke a token early. A 401 means nothing ran, so
                 # any call can be repeated, door openings included
-                if (
-                    isinstance(exc, httpx.HTTPStatusError)
-                    and exc.response.status_code == 401
-                    and not renewed
-                    and attempt < MAX_RETRIES
-                ):
-                    renewed = True
-                    await self._replace_rejected_token(token)
-                    continue
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 401:
+                    if renewed:
+                        # The token is not the problem: don't log in on every call
+                        self._no_renewal_until = time.monotonic() + RENEWAL_PAUSE
+                    elif time.monotonic() >= self._no_renewal_until and attempt < MAX_RETRIES:
+                        renewed = True
+                        await self._replace_rejected_token(token)
+                        continue
                 if not _is_retryable(exc, method) or attempt >= MAX_RETRIES:
                     raise
                 delay = RETRY_BACKOFF_BASE * (2**attempt)
