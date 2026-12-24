@@ -1,8 +1,8 @@
 # Changelog
 
-## [1.3.1] - unreleased
+## [1.4.0] - unreleased
 
-**No rush:** the camera preview now works on WiFi monitors that list a street panel among their doors. Install it whenever it suits you.
+**No rush:** Home Assistant's own cards get a talk button, the camera preview works on WiFi monitors that list a street panel among their doors, and live views, door openings and failed actions behave better. Install it whenever it suits you.
 
 ### Added
 - **Talk from Home Assistant's own cards** — from Home Assistant 2026.11 on, with **Two-way audio** turned on in **Settings → System → Labs**, the live video gets a talk button, so the WebRTC card is no longer needed to answer. Pressing it answers the call; watching alone never does. Home Assistant still has this in preview.
