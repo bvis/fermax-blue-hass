@@ -574,17 +574,19 @@ class FermaxSignalingClient:
 
     async def connect(self, room_id: str) -> RoomJoinResult | None:
         """Connect to signaling server and join a room."""
-        self._sio = socketio.AsyncClient(logger=False, engineio_logger=False)
+        # disconnect() drops self._sio, so a stop during the handshake shows as
+        # "no longer ours" below: that client is closed here, nobody else holds it
+        sio = self._sio = socketio.AsyncClient(logger=False, engineio_logger=False)
 
-        @self._sio.event  # type: ignore[untyped-decorator]
+        @sio.event  # type: ignore[untyped-decorator]
         async def connect() -> None:
             self._connected = True
 
-        @self._sio.event  # type: ignore[untyped-decorator]
+        @sio.event  # type: ignore[untyped-decorator]
         async def disconnect() -> None:
             self._connected = False
 
-        @self._sio.on("end_up")  # type: ignore[untyped-decorator]
+        @sio.on("end_up")  # type: ignore[untyped-decorator]
         async def on_end_up(data: Any) -> None:
             code = data.get("code", "") if isinstance(data, dict) else str(data)
             _LOGGER.info("Call ended: %s", code)
@@ -592,9 +594,14 @@ class FermaxSignalingClient:
                 self._on_end_up(code)
 
         try:
-            await self._sio.connect(self._signaling_url, transports=["websocket"])
+            await sio.connect(self._signaling_url, transports=["websocket"])
+            if self._sio is not sio:
+                _LOGGER.debug("Stopped while connecting to the signaling server")
+                with contextlib.suppress(Exception):
+                    await sio.disconnect()
+                return None
 
-            response = await self._sio.call(
+            response = await sio.call(
                 "join_call",
                 {
                     "roomId": room_id,
@@ -604,6 +611,9 @@ class FermaxSignalingClient:
                 },
                 timeout=15,
             )
+            if self._sio is not sio:
+                _LOGGER.debug("Stopped while joining the room")
+                return None
 
             if not isinstance(response, dict) or "error" in response:
                 _LOGGER.error("join_call failed: %s", response)
@@ -635,7 +645,10 @@ class FermaxSignalingClient:
             return self._room_join_result
 
         except Exception:
-            _LOGGER.exception("Failed to connect to signaling server")
+            if self._sio is not sio:
+                _LOGGER.debug("Signaling connection interrupted: stopped", exc_info=True)
+            else:
+                _LOGGER.exception("Failed to connect to signaling server")
             return None
 
     @staticmethod
@@ -1026,7 +1039,11 @@ class FermaxStreamSession:
         try:
             started = await self._start_inner()
         except Exception:
-            _LOGGER.exception("Failed to start stream session")
+            if self._stopping:
+                # Torn down while starting (hang-up, or a new room replacing it)
+                _LOGGER.debug("Start interrupted: session stopped", exc_info=True)
+            else:
+                _LOGGER.exception("Failed to start stream session")
         if self._stopping:
             # Stopped while starting: release what was opened after that
             await self._teardown()
@@ -1053,7 +1070,8 @@ class FermaxStreamSession:
         # 1. Signaling: join room
         room = await self._signaling.connect(self._room_id)
         if not room:
-            _LOGGER.error("Failed to join room %s", self._room_id)
+            if not self._stopping:
+                _LOGGER.error("Failed to join room %s", self._room_id)
             return False
 
         _loop = asyncio.get_running_loop()

@@ -449,6 +449,33 @@ class TestSignalingConnect:
         )
 
 
+class TestSignalingStoppedWhileJoining:
+    """disconnect() during join_call: no room, and nothing logged as a failure."""
+
+    @pytest.mark.parametrize("answer", [_join_response(), TimeoutError("no answer")])
+    async def test_join_interrupted_by_a_stop(self, answer, caplog):
+        joining, release = asyncio.Event(), asyncio.Event()
+
+        class SlowJoinClient(FakeSioClient):
+            async def call(self, event, data=None, timeout=None):  # noqa: ASYNC109
+                joining.set()
+                await release.wait()
+                return await super().call(event, data, timeout)
+
+        fake = SlowJoinClient({"join_call": answer})
+        client = FermaxSignalingClient()
+        with _patched_sio(fake), caplog.at_level(logging.WARNING):
+            connecting = asyncio.create_task(client.connect("room1"))
+            await joining.wait()
+            await client.disconnect()
+            release.set()
+            assert await connecting is None
+
+        assert fake.connected is False
+        assert client.room_join_result is None
+        assert caplog.records == []
+
+
 class TestSignalingCalls:
     """transport_consume / transport_connect / pickup request-response handling."""
 
@@ -720,6 +747,29 @@ class TestStartFailures:
 
         assert await session.start() is False
         session._signaling.disconnect.assert_awaited_once()  # no socket left open
+
+    async def test_stop_while_connecting_closes_the_socket_quietly(self, tmp_path, caplog):
+        """A newer room replaces this one before its handshake is over."""
+        connecting, release = asyncio.Event(), asyncio.Event()
+
+        class SlowSioClient(FakeSioClient):
+            async def connect(self, url, transports=None):
+                connecting.set()
+                await release.wait()
+                await super().connect(url, transports)
+
+        fake = SlowSioClient({"join_call": _join_response()})
+        session = _bare_session(str(tmp_path))
+        with _patched_sio(fake), caplog.at_level(logging.WARNING):
+            starting = asyncio.create_task(session.start())
+            await connecting.wait()
+            await session.stop()
+            release.set()
+            assert await starting is False
+
+        assert fake.connected is False
+        assert fake.calls == []  # the room is never joined
+        assert caplog.records == []  # stopped on purpose: nothing to report
 
     async def test_video_consume_failure_returns_false(self, tmp_path):
         session, _send_transport, patches = _mocked_session(tmp_path, receive_only=True)
