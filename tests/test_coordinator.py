@@ -522,6 +522,31 @@ class TestOpenDoorFallback:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("door", "in_call"), [("street", True), ("garage", False)])
+    async def test_only_the_sessions_own_panel_opens_in_call(
+        self, coordinator, mock_api, door, in_call
+    ):
+        """In call, "open" means the panel on screen, whichever door was pressed."""
+        coordinator.pairing = replace(
+            coordinator.pairing,
+            access_doors={
+                "street": AccessDoor("street", "Street", {"block": 1}, True, "panel1"),
+                "garage": AccessDoor("garage", "Garage", {"block": 2}, True, "panel2"),
+            },
+        )
+        self._active_session(coordinator)
+        coordinator._session_target = ("panel1", "dev1")
+        mock_api.open_door_incall = AsyncMock(return_value=True)
+        mock_api.open_door = AsyncMock(return_value=True)
+
+        with patch("custom_components.fermax_blue.coordinator.async_dispatcher_send"):
+            assert await coordinator.open_door(door) is True
+
+        assert mock_api.open_door_incall.await_count == in_call
+        if not in_call:
+            mock_api.open_door.assert_awaited_once_with("dev1", {"block": 2}, "panel2")
+
+    @pytest.mark.asyncio
     async def test_standard_endpoint_without_stream(self, coordinator, mock_api):
         coordinator._stream_session = None
         mock_api.open_door = AsyncMock(return_value=True)
