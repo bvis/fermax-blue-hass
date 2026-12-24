@@ -5,6 +5,10 @@
 **No rush:** the camera preview now works on WiFi monitors that list a street panel among their doors. Install it whenever it suits you.
 
 ### Fixed
+- **Recordings survive a dropped connection** — if the video stopped without the intercom hanging up, the recording was lost and the connection stayed open. The session now closes properly and the video is saved.
+- **Live views that fail to start, or are stopped while starting, no longer stay half open** — they kept a connection to Fermax alive in the background. If the intercom never answered, the next person to open the camera now wakes it again instead of waiting for nothing.
+- **Auto-respond and calls that arrive during another live view** — the reply was lost when the doorbell rang while the camera was already showing; it now waits for the call itself. When two calls come in together, the last one is the one you see.
+- **Notifications stay off when you turn them off or reload** — if Home Assistant was still registering with Google at that moment, the listener came back by itself.
 - **Camera preview on WiFi monitors that list a street panel as a door (#221)** — the preview was asked through the street panel, which refused it, so the live view never started. It now goes to the monitor itself, as on any other WiFi monitor; monitors without WiFi keep going through the panel. Thanks @davidalvarezpulido for tracking it down and testing the fix.
 
 ## [1.3.0] - 2026-12-18

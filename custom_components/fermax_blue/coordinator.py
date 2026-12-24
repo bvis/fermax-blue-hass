@@ -131,6 +131,7 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         self._camera_active: bool = False
         self._selected_preview_panel_id: str | None = None
         self._wake_lock = asyncio.Lock()
+        self._session_lock = asyncio.Lock()
         # (stage, monotonic time it was reached); stage "failed" or a WAKE_STAGES key
         self._wake: tuple[str, float] | None = None
 
@@ -453,6 +454,7 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         keep the entry from loading.
         """
         assert self.notification_listener is not None
+        was_stopped = self.notification_listener.is_stopped
         try:
             fcm_token = await self.notification_listener.register()
             if fcm_token:
@@ -468,6 +470,8 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
             )
             return False
         self._push_retry_at = None
+        if self.notification_listener.is_stopped and not was_stopped:
+            return True  # unloaded or switched off while registering
         if fcm_token:
             self._notification_start_time = time.monotonic()
             await self.notification_listener.start()
@@ -633,7 +637,7 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
                 and self._call_mode == CALL_MODE_AUTO_RESPOND
                 and self._auto_response_file
             ):
-                self._background(self._auto_respond(), "auto-response")
+                self._background(self._auto_respond(self._stream_session), "auto-response")
 
         # Only trigger doorbell ring for actual calls, not auto-on
         if notification_type == "Call":
@@ -966,48 +970,51 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         self._conversation_timeout = _positive_int(
             conversation_timeout, DEFAULT_CONVERSATION_TIMEOUT
         )
-        await self.stop_stream()
+        # In order of arrival: two rooms announced together would otherwise both
+        # replace the same session, and one of them would be left running
+        async with self._session_lock:
+            await self.stop_stream()
 
-        if not self.notification_listener:
-            return
-        fcm_token = self.notification_listener.fcm_token
-        if not fcm_token:
-            return
-        self._set_wake("joining")
-        oauth_token = fermax_token or await self.api.get_access_token()
-
-        @callback
-        def _on_stream_end() -> None:
-            if self._stream_session is not session:
+            if not self.notification_listener:
                 return
-            # Cancel auto-stop timer if still pending
-            if self._stream_stop_unsub:
-                self._stream_stop_unsub()
-                self._stream_stop_unsub = None
-            # Save last frame as photo preview before releasing the session
-            if session.latest_frame:
-                raw = session.latest_frame_raw
-                self._background(self._keep_preview(raw, notify=True), "stream preview")
-            self._stream_session = None
-            self._session_is_doorbell_call = False
-            self._camera_active = False
-            self.async_set_updated_data(self.data)
+            fcm_token = self.notification_listener.fcm_token
+            if not fcm_token:
+                return
+            self._set_wake("joining")
+            oauth_token = fermax_token or await self.api.get_access_token()
 
-        media_root = self.hass.config.media_dirs.get("local", "/media")
-        # Set together with the session, so the two always describe the same room
-        self._session_target = session_target
-        session = self._stream_session = FermaxStreamSession(
-            signaling_url=signaling_url,
-            oauth_token=oauth_token,
-            fcm_token=fcm_token,
-            room_id=room_id,
-            on_end=_on_stream_end,
-            media_root=media_root,
-            receive_only=receive_only,
-            record=not photo_only,
-            full_decode=lambda: self.mjpeg_clients > 0,
-        )
-        self._session_is_doorbell_call = doorbell_call
+            @callback
+            def _on_stream_end() -> None:
+                if self._stream_session is not session:
+                    return
+                # Cancel auto-stop timer if still pending
+                if self._stream_stop_unsub:
+                    self._stream_stop_unsub()
+                    self._stream_stop_unsub = None
+                # Save last frame as photo preview before releasing the session
+                if session.latest_frame:
+                    raw = session.latest_frame_raw
+                    self._background(self._keep_preview(raw, notify=True), "stream preview")
+                self._stream_session = None
+                self._session_is_doorbell_call = False
+                self._camera_active = False
+                self.async_set_updated_data(self.data)
+
+            media_root = self.hass.config.media_dirs.get("local", "/media")
+            # Set together with the session, so the two always describe the same room
+            self._session_target = session_target
+            session = self._stream_session = FermaxStreamSession(
+                signaling_url=signaling_url,
+                oauth_token=oauth_token,
+                fcm_token=fcm_token,
+                room_id=room_id,
+                on_end=_on_stream_end,
+                media_root=media_root,
+                receive_only=receive_only,
+                record=not photo_only,
+                full_decode=lambda: self.mjpeg_clients > 0,
+            )
+            self._session_is_doorbell_call = doorbell_call
 
         success = await session.start()
         if self._stream_session is not session:
@@ -1107,19 +1114,25 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
                     return self._stream_session
             _LOGGER.warning("Intercom did not start a stream within %ss", WEBRTC_START_TIMEOUT)
             self._set_wake("failed")
+            # Otherwise the next viewer waits for this dead preview too; a room
+            # still being joined is not dead
+            if self._stream_session is None:
+                self._camera_active = False
             return None
 
-    async def _auto_respond(self) -> None:
-        """Send auto-response audio after stream starts."""
-        # Wait for stream to be ready
+    async def _auto_respond(self, previous: FermaxStreamSession | None = None) -> None:
+        """Send auto-response audio once the call's own session is up.
+
+        ``previous`` is the session the ring found running, about to be replaced.
+        """
         for _ in range(20):
-            if self._stream_session and self._stream_session.is_active:
-                break
+            session = self._stream_session
+            if session and session is not previous and session.is_active:
+                await asyncio.sleep(1)  # Extra delay for audio transport
+                if await session.send_audio(self._auto_response_file):
+                    _LOGGER.info("Auto-response sent: %s", self._auto_response_file)
+                return
             await asyncio.sleep(0.5)
-        if self._stream_session and self._stream_session.is_active:
-            await asyncio.sleep(1)  # Extra delay for audio transport
-            await self._stream_session.send_audio(self._auto_response_file)
-            _LOGGER.info("Auto-response sent: %s", self._auto_response_file)
 
     async def stop_stream(self) -> None:
         """Stop the current video stream session."""
