@@ -660,3 +660,14 @@ class TestPacketPassThrough:
         assert first.pts == live.pts + 90000 // PLACEHOLDER_FPS
         assert second.pts == first.pts + 90000 // PLACEHOLDER_FPS
         track.stop()
+
+
+def test_camera_offers_the_talk_button_where_home_assistant_has_it():
+    """Home Assistant's own cards show it for cameras that declare two-way audio."""
+    import homeassistant.components.camera as ha_camera
+
+    from custom_components.fermax_blue.camera import FermaxCamera
+
+    if not hasattr(ha_camera, "CameraEntityCapabilities"):
+        pytest.skip("Home Assistant without two-way audio")
+    assert FermaxCamera(_coordinator()).camera_entity_capabilities.two_way_audio

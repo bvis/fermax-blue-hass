@@ -20,6 +20,13 @@ from .entity import FermaxBlueEntity, action_errors
 from .streaming import draw_wake_progress
 from .webrtc_bridge import webrtc_stream_source
 
+try:
+    from homeassistant.components.camera import (  # type: ignore[attr-defined,unused-ignore]
+        CameraEntityCapabilities,
+    )
+except ImportError:  # Home Assistant before 2026.11
+    CameraEntityCapabilities = None  # type: ignore[assignment,misc,unused-ignore]
+
 _LOGGER = logging.getLogger(__name__)
 
 # Actions go to the Fermax cloud one at a time
@@ -68,6 +75,10 @@ class FermaxCamera(FermaxBlueEntity, Camera):
 
     _attr_translation_key = "visitor"
     _attr_supported_features = CameraEntityFeature.STREAM
+    if CameraEntityCapabilities is not None:
+        # The talk button of Home Assistant's own cards. They ask for the microphone
+        # only when it is pressed, so watching never answers the call.
+        _attr_camera_entity_capabilities = CameraEntityCapabilities(two_way_audio=True)
 
     def __init__(self, coordinator: FermaxBlueCoordinator) -> None:
         FermaxBlueEntity.__init__(self, coordinator)

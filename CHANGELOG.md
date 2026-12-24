@@ -4,6 +4,9 @@
 
 **No rush:** the camera preview now works on WiFi monitors that list a street panel among their doors. Install it whenever it suits you.
 
+### Added
+- **Talk from Home Assistant's own cards** — from Home Assistant 2026.11 on, with **Two-way audio** turned on in **Settings → System → Labs**, the live video gets a talk button, so the WebRTC card is no longer needed to answer. Pressing it answers the call; watching alone never does. Home Assistant still has this in preview.
+
 ### Fixed
 - **Camera preview on WiFi monitors that list a street panel as a door (#221)** — the preview was asked through the street panel, which refused it, so the live view never started. It now goes to the monitor itself, as on any other WiFi monitor; monitors without WiFi keep going through the panel. Thanks @davidalvarezpulido for tracking it down and testing the fix.
 - **Actions that fail now say so** — a door, camera, F1 or guard call that couldn't reach Fermax shows a clear message instead of a technical error, `fermax_blue.send_audio` reports audio that didn't play, and the mute and visitor photo switches go back to their real position. A slow camera switch no longer holds up a door button.
