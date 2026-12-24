@@ -1239,6 +1239,24 @@ class TestNotificationLifecycle:
 
         listener.start.assert_not_awaited()
 
+    async def test_stopped_while_registering_keeps_the_retry_of_a_refused_token(
+        self, full_coordinator, mock_api
+    ):
+        """Switched off during a retry Fermax refused: switching on offers it again."""
+        listener = self._unregistered(full_coordinator)
+        full_coordinator._push_retry_at = 0.0
+        mock_api.register_app_token.return_value = False
+
+        async def _register():
+            listener.is_stopped = True
+            return "fcm_tok"
+
+        listener.register = AsyncMock(side_effect=_register)
+        await full_coordinator.ensure_notifications_running()
+
+        listener.start.assert_not_awaited()
+        assert full_coordinator._push_retry_at > time.monotonic()
+
     async def test_failed_retry_is_rescheduled(self, full_coordinator, mock_api):
         self._unregistered(full_coordinator, register_error=RuntimeError("boom"))
         full_coordinator._push_retry_at = time.monotonic() - 1

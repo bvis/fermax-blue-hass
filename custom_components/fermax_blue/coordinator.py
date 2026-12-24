@@ -476,7 +476,8 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
                 FCM_REGISTER_RETRY_INTERVAL // 60,
             )
             return False
-        self._push_retry_at = None
+        # A token only Fermax refused is offered again, also when stopped meanwhile
+        self._push_retry_at = None if accepted else time.monotonic() + FCM_REGISTER_RETRY_INTERVAL
         if self.notification_listener.is_stopped and not was_stopped:
             return True  # unloaded or switched off while registering
         if fcm_token:
@@ -489,7 +490,6 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
             )
         if not accepted:
             # Listen anyway: Fermax may still know the token from before
-            self._push_retry_at = time.monotonic() + FCM_REGISTER_RETRY_INTERVAL
             # Said once: a refusal can last, and it is retried every few minutes
             _LOGGER.log(
                 logging.DEBUG if self._push_token_refused else logging.WARNING,
