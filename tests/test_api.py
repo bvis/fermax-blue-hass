@@ -215,13 +215,14 @@ class TestRetryLogic:
         assert info.device_id == "dev1"
 
     @pytest.mark.asyncio
-    async def test_no_retry_on_401(self, authenticated_api):
-        resp = _mock_response(401, json={"error": "unauthorized"})
+    async def test_no_retry_on_403(self, authenticated_api):
+        resp = _mock_response(403, json={"error": "forbidden"})
         with (
-            patch("httpx.AsyncClient.get", return_value=resp),
+            patch("httpx.AsyncClient.get", return_value=resp) as get,
             pytest.raises(httpx.HTTPStatusError),
         ):
             await authenticated_api.get_device_info("dev1")
+        assert get.call_count == 1
 
     @pytest.mark.asyncio
     async def test_retry_exhausted(self, authenticated_api):

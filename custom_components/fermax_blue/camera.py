@@ -16,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SIGNAL_DOORBELL_RING
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
-from .entity import FermaxBlueEntity
+from .entity import FermaxBlueEntity, action_errors
 from .streaming import draw_wake_progress
 from .webrtc_bridge import webrtc_stream_source
 
@@ -200,7 +200,8 @@ class FermaxCamera(FermaxBlueEntity, Camera):
 
     async def async_turn_on(self) -> None:
         """Start live camera stream via auto-on + mediasoup."""
-        result = await self.coordinator.start_camera_preview()
+        with action_errors("camera_preview_failed"):
+            result = await self.coordinator.start_camera_preview()
         if not result:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="camera_preview_failed"

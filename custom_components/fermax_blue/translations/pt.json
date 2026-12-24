@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} não é uma entidade Fermax Blue."
+    },
+    "send_audio_failed": {
+      "message": "Não foi possível reproduzir o áudio no videoporteiro."
+    },
+    "dnd_failed": {
+      "message": "Não foi possível alterar o silêncio das chamadas. Tenta novamente mais tarde."
+    },
+    "photo_caller_failed": {
+      "message": "Não foi possível alterar a definição da foto do visitante. Tenta novamente mais tarde."
     }
   },
   "services": {

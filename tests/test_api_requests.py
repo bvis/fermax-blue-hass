@@ -18,6 +18,8 @@ import httpx
 import pytest
 
 from custom_components.fermax_blue.api import (
+    API_TIMEOUT,
+    RENEWAL_PAUSE,
     AccessDoor,
     CallLogEntry,
     DeviceInfo,
@@ -576,3 +578,119 @@ async def test_rejected_refresh_token_is_logged_without_the_token(
     await wire.api.authenticate()
     assert "Refresh token rejected (HTTP 400)" in caplog.text
     assert "rt/1+x" not in caplog.text
+
+
+def _authorizations(wire: _Wire) -> list[str]:
+    """The bearer token of each API call, the logins left out."""
+    return [r.headers["authorization"] for r in wire.requests if str(r.url) != AUTH_URL]
+
+
+async def test_revoked_token_is_renewed_and_the_door_opened_once_more() -> None:
+    wire = _refreshing_wire(
+        httpx.Response(401), _json({"access_token": "tok-2"}), httpx.Response(200)
+    )
+    wire.api._access_token, wire.api._token_expires_at = "tok-1", 9999999999
+
+    assert await wire.api.open_door("dev1", ACCESS_ID) is True
+
+    assert _authorizations(wire) == ["Bearer tok-1", "Bearer tok-2"]
+    assert wire.requests[1].content.startswith(b"grant_type=refresh_token")
+
+
+async def test_a_call_refused_with_the_new_token_too_is_not_repeated_again() -> None:
+    wire = _Wire(httpx.Response(401), _json({"access_token": "tok-2"}), httpx.Response(401))
+    with pytest.raises(httpx.HTTPStatusError):
+        await wire.api.get_pairings()
+    assert len(wire.requests) == 3
+    # The login didn't help, so the next poll doesn't log in again
+    wire._answers = [httpx.Response(401)]
+    with pytest.raises(httpx.HTTPStatusError):
+        await wire.api.get_pairings()
+    assert len(wire.requests) == 4
+
+
+async def test_logins_resume_when_the_pause_is_over(caplog: pytest.LogCaptureFixture) -> None:
+    wire = _Wire(httpx.Response(401), _json({"access_token": "tok-2"}), httpx.Response(401))
+    with pytest.raises(httpx.HTTPStatusError), caplog.at_level(logging.WARNING):
+        await wire.api.get_pairings()
+    # Said once, when the pause starts, and without the token or the account
+    (warning,) = caplog.messages
+    assert "401" in warning
+    assert "tok-" not in warning
+    assert "example.com" not in warning
+
+    caplog.clear()
+    wire._answers = [httpx.Response(401)]
+    with pytest.raises(httpx.HTTPStatusError):
+        await wire.api.get_pairings()
+    assert caplog.messages == []
+
+    # The clock moves past the pause: a 401 renews the session again
+    wire.api._no_renewal_until -= RENEWAL_PAUSE
+    wire.requests.clear()
+    wire._answers = [httpx.Response(401), _json({"access_token": "tok-3"}), _json([])]
+    assert await wire.api.get_pairings() == []
+    assert _authorizations(wire) == ["Bearer tok-2", "Bearer tok-3"]
+
+
+async def test_calls_refused_together_log_in_once() -> None:
+    wire = _Wire()
+
+    async def _answer(request: httpx.Request) -> httpx.Response:
+        wire.requests.append(request)
+        await asyncio.sleep(0)
+        if str(request.url) == AUTH_URL:
+            return _json({"access_token": "tok-2"})
+        old = request.headers["authorization"] == "Bearer tok-1"
+        return httpx.Response(401) if old else _json([])
+
+    wire.api._client = httpx.AsyncClient(transport=httpx.MockTransport(_answer))
+    await asyncio.gather(wire.api.get_pairings(), wire.api.get_pairings())
+
+    assert sum(str(r.url) == AUTH_URL for r in wire.requests) == 1
+
+
+async def test_every_request_has_our_timeout() -> None:
+    """Home Assistant's shared client gives up after 5 s, too soon for Fermax."""
+    wire = _Wire(_json({"access_token": "tok-1"}), _json([]), authenticated=False)
+    await wire.api.get_pairings()
+    assert [r.extensions["timeout"]["read"] for r in wire.requests] == [API_TIMEOUT] * 2
+
+
+@pytest.mark.parametrize(("method", "sent"), [("get", 2), ("post", 1)])
+async def test_dropped_connection_repeats_only_a_read(method: str, sent: int) -> None:
+    """The server may already have run a command whose answer was lost."""
+    wire = _Wire()
+
+    def _drops_once(request: httpx.Request) -> httpx.Response:
+        wire.requests.append(request)
+        if len(wire.requests) == 1:
+            raise httpx.RemoteProtocolError("disconnected", request=request)
+        return _json({})
+
+    wire.api._client = httpx.AsyncClient(transport=httpx.MockTransport(_drops_once))
+    with patch("asyncio.sleep", new=AsyncMock()):
+        if method == "post":
+            with pytest.raises(httpx.RemoteProtocolError):
+                await wire.api._api_request(method, "/x")
+        else:
+            await wire.api._api_request(method, "/x")
+    assert len(wire.requests) == sent
+
+
+async def test_a_401_for_a_token_another_call_replaced_uses_the_new_one() -> None:
+    """No second login, and no pause, for a token that is no longer the current one."""
+    wire = _Wire()
+
+    def _late_401(request: httpx.Request) -> httpx.Response:
+        wire.requests.append(request)
+        if len(wire.requests) == 1:
+            wire.api._access_token = "tok-2"  # another call logged in meanwhile
+            return httpx.Response(401)
+        return _json([])
+
+    wire.api._client = httpx.AsyncClient(transport=httpx.MockTransport(_late_401))
+    await wire.api._api_request("get", "/x")
+
+    assert [r.headers["Authorization"] for r in wire.requests] == ["Bearer tok-1", "Bearer tok-2"]
+    assert wire.api._no_renewal_until == 0

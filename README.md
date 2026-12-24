@@ -1,5 +1,6 @@
 # Fermax Blue for Home Assistant
 
+<!-- ha-marketplace:exclude-start -->
 [![Marketplace](https://img.shields.io/badge/Marketplace-Default-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![GitHub Release](https://img.shields.io/github/release/bvis/fermax-blue-hass.svg)](https://github.com/bvis/fermax-blue-hass/releases)
 [![Tests](https://github.com/bvis/fermax-blue-hass/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/bvis/fermax-blue-hass/actions/workflows/tests.yml)
@@ -7,6 +8,7 @@
 [![License: MIT](https://img.shields.io/github/license/bvis/fermax-blue-hass.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 [![Quality scale: Gold (self-assessed)](https://img.shields.io/badge/quality%20scale-gold%20(self--assessed)-d4af37)](custom_components/fermax_blue/quality_scale.yaml)
+<!-- ha-marketplace:exclude-end -->
 
 Home Assistant custom integration for **Fermax Blue** video door entry systems (DUOX PLUS / blueStream).
 
@@ -50,6 +52,7 @@ Should work with any Fermax Blue-compatible intercom (devices that work with the
 
 Requires Home Assistant **2025.12 or newer** (the live-view dependencies need the `av` version that ships with it).
 
+<!-- ha-marketplace:exclude-start -->
 ### Marketplace (Recommended)
 
 [![Open in the Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=bvis&repository=fermax-blue-hass&category=integration)
@@ -67,6 +70,8 @@ The Marketplace arrived in Home Assistant 2026.11. Before that, community integr
 2. Copy the `custom_components/fermax_blue` folder to your Home Assistant `config/custom_components/` directory
 3. Restart Home Assistant
 4. Go to **Settings** > **Devices & Services** > **Add Integration** > **Fermax Blue**
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
@@ -312,7 +317,7 @@ Recordings and photos are automatically deleted after the retention period (defa
 
 ### Media browser
 
-All recordings and photos are browsable directly from the HA media browser via **Media** > **Fermax Blue**. Files are listed newest-first with thumbnails for photos and playback for videos.
+All recordings and photos are browsable directly from the HA media browser via **Media** > **Fermax Blue**. Files are listed newest-first; photos open and videos play right there.
 
 You can also access them from the dashboard via the **Grabaciones** button of the dashboard card blueprint, or browse **Media** > **Local media** > **fermax_recordings**.
 
@@ -397,7 +402,6 @@ automation:
       - platform: state
         entity_id: event.fermax_your_home_doorbell
         not_from:
-          - unknown
           - unavailable
         not_to:
           - unknown

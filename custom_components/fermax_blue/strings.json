@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} is not a Fermax Blue entity."
+    },
+    "send_audio_failed": {
+      "message": "The audio could not be played on the intercom."
+    },
+    "dnd_failed": {
+      "message": "Muting calls could not be changed. Try again later."
+    },
+    "photo_caller_failed": {
+      "message": "The visitor photo setting could not be changed. Try again later."
     }
   },
   "services": {

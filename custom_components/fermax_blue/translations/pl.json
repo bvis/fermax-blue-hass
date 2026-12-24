@@ -237,6 +237,15 @@
     },
     "unknown_entity": {
       "message": "{entity_id} nie jest encją Fermax Blue."
+    },
+    "send_audio_failed": {
+      "message": "Nie udało się odtworzyć dźwięku na domofonie."
+    },
+    "dnd_failed": {
+      "message": "Nie udało się zmienić wyciszenia połączeń. Spróbuj ponownie później."
+    },
+    "photo_caller_failed": {
+      "message": "Nie udało się zmienić ustawienia zdjęcia odwiedzającego. Spróbuj ponownie później."
     }
   },
   "services": {

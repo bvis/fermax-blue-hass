@@ -339,7 +339,7 @@ class TestSetupEntry:
         assert args.args[4] == ""
         assert args.args[5] == {
             "firebase_api_key": "AIza-key",
-            "firebase_sender_id": 123456789012,
+            "firebase_sender_id": "123456789012",
             "firebase_app_id": "1:123:android:abc",
             "firebase_project_id": "proj",
             "firebase_package_name": "com.fermax.blue.app",
@@ -413,6 +413,17 @@ class TestSetupEntry:
         # cleanup timer + pairings timer + watchdog timer + stop listener + update listener
         assert entry.async_on_unload.call_count == 5
         entry.async_create_background_task.assert_called_once()  # startup cleanup pass
+
+
+class TestSenderId:
+    """The sender id is an opaque value: a mistyped one must not stop the doors."""
+
+    async def test_not_a_number(self, mock_hass, entry, mock_api):
+        entry.data["firebase_sender_id"] = "1:123:android:abc"
+
+        result, *_ = await _run_setup(mock_hass, entry, mock_api, [_make_coordinator()])
+
+        assert result is True
 
 
 class TestSetupEntryFailure:
@@ -558,6 +569,26 @@ class TestSendAudioService:
         generate.assert_awaited_once_with("hello", "en")
         session.send_audio.assert_awaited_once_with(str(tts_file))
         assert not tts_file.exists()  # generated temp file is removed after use
+
+    @pytest.mark.parametrize("outcome", [{"return_value": False}, {"side_effect": OSError}])
+    async def test_audio_not_played_is_an_error_and_cleans_up(
+        self, mock_hass, entry, mock_api, tmp_path, outcome
+    ):
+        coordinator = _make_coordinator()
+        handler = await _registered_service_handler(mock_hass, entry, mock_api, coordinator)
+        _activate_stream(coordinator).send_audio = AsyncMock(**outcome)
+        tts_file = tmp_path / "tts.mp3"
+        tts_file.write_bytes(b"speech")
+
+        with (
+            patch(f"{MODULE}._generate_tts_audio", AsyncMock(return_value=str(tts_file))),
+            pytest.raises((HomeAssistantError, OSError)) as raised,
+        ):
+            await handler(_service_call(message="hello"))
+
+        if "return_value" in outcome:
+            assert raised.value.translation_key == "send_audio_failed"
+        assert not tts_file.exists()
 
     async def test_survives_a_reload(self, mock_hass, entry, mock_api):
         """The action reads the loaded entries at call time, not the first setup's."""
@@ -760,6 +791,13 @@ class TestOptionsUpdated:
 
         mock_hass.config_entries.async_schedule_reload.assert_called_once_with(entry.entry_id)
         mock_hass.config_entries.async_reload.assert_not_awaited()
+
+    async def test_an_account_without_intercoms_reloads(self, mock_hass, entry):
+        entry.runtime_data = []
+
+        await _async_options_updated(mock_hass, entry)
+
+        mock_hass.config_entries.async_schedule_reload.assert_called_once_with(entry.entry_id)
 
     async def test_options_alone_do_not_schedule_a_reload(self, mock_hass, entry):
         coordinator = _make_coordinator()

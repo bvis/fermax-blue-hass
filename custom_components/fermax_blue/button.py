@@ -9,15 +9,14 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from ._compat import httpx
 from .const import DOMAIN
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
-from .entity import FermaxBlueEntity
+from .entity import FermaxBlueEntity, action_errors
 
 _LOGGER = logging.getLogger(__name__)
 
-# Actions go to the Fermax cloud one at a time
-PARALLEL_UPDATES = 1
+# No limit: a camera switch can take half a minute, and a door must not wait for it
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -59,7 +58,9 @@ class FermaxOpenDoorButton(FermaxBlueEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Open the door."""
-        if not await self.coordinator.open_door(self._door_name):
+        with action_errors("open_door_failed", door=self._door_title):
+            opened = await self.coordinator.open_door(self._door_name)
+        if not opened:
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="open_door_failed",
@@ -79,7 +80,8 @@ class FermaxCameraPreviewButton(FermaxBlueEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Start camera preview."""
-        result = await self.coordinator.start_camera_preview()
+        with action_errors("camera_preview_failed"):
+            result = await self.coordinator.start_camera_preview()
         if not result:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="camera_preview_failed"
@@ -98,12 +100,8 @@ class FermaxF1Button(FermaxBlueEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Press F1."""
-        try:
+        with action_errors("f1_failed"):
             await self.coordinator.press_f1()
-        except httpx.HTTPError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="f1_failed"
-            ) from err
 
 
 class FermaxVideoSourceButton(FermaxBlueEntity, ButtonEntity):
@@ -127,7 +125,8 @@ class FermaxVideoSourceButton(FermaxBlueEntity, ButtonEntity):
                 translation_domain=DOMAIN, translation_key="no_active_stream"
             )
 
-        result = await self.coordinator.change_video_source()
+        with action_errors("video_source_failed"):
+            result = await self.coordinator.change_video_source()
         if not result:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="video_source_failed"
@@ -146,9 +145,5 @@ class FermaxCallGuardButton(FermaxBlueEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Call the guard."""
-        try:
+        with action_errors("call_guard_failed"):
             await self.coordinator.call_guard()
-        except httpx.HTTPError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="call_guard_failed"
-            ) from err
