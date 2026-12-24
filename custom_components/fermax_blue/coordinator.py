@@ -165,6 +165,7 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         self._notification_start_time: float | None = None
         # Set while push registration is failing: when the watchdog tries again
         self._push_retry_at: float | None = None
+        self._push_token_refused = False
 
     def _background[T](self, target: Coroutine[Any, Any, T], name: str) -> asyncio.Task[T]:
         """Run a task tied to the entry: unloading it cancels the task."""
@@ -455,6 +456,9 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         Google can refuse the registration for a while (PHONE_REGISTRATION_ERROR,
         #150). The rest of the integration works without push, so it must not
         keep the entry from loading.
+
+        Returns False when there is no registration to listen with. A token that
+        only Fermax refused still listens, and is offered again later.
         """
         assert self.notification_listener is not None
         try:
@@ -482,13 +486,16 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         if not accepted:
             # Listen anyway: Fermax may still know the token from before
             self._push_retry_at = time.monotonic() + FCM_REGISTER_RETRY_INTERVAL
-            _LOGGER.warning(
+            # Said once: a refusal can last, and it is retried every few minutes
+            _LOGGER.log(
+                logging.DEBUG if self._push_token_refused else logging.WARNING,
                 "Fermax did not accept the push token of device %s: doorbell "
                 "notifications may not arrive, retrying in %d minutes",
                 self.pairing.device_id,
                 FCM_REGISTER_RETRY_INTERVAL // 60,
             )
-        return accepted
+        self._push_token_refused = not accepted
+        return True
 
     async def start_notifications(self) -> bool:
         """Notifications switch: start the listener, registering first if that failed."""

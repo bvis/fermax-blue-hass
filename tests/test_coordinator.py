@@ -1,6 +1,7 @@
 """Tests for the Fermax Blue coordinator."""
 
 import asyncio
+import logging
 import threading
 import time
 from dataclasses import replace
@@ -1212,6 +1213,44 @@ class TestNotificationLifecycle:
 
         assert full_coordinator._push_retry_at is None
         assert full_coordinator._notification_start_time == started_at
+
+    async def test_switch_turns_on_while_fermax_keeps_refusing_the_token(
+        self, full_coordinator, mock_api
+    ):
+        """The listener runs, so the switch is on; only the retry stays pending."""
+        from custom_components.fermax_blue.switch import FermaxNotificationSwitch
+
+        listener = self._unregistered(full_coordinator)
+        listener.wait_started = AsyncMock()
+        mock_api.register_app_token.return_value = False
+        full_coordinator._push_retry_at = time.monotonic() + 600
+        switch = FermaxNotificationSwitch(full_coordinator)
+        switch.async_write_ha_state = MagicMock()
+
+        await switch.async_turn_on()
+
+        listener.start.assert_awaited_once()
+        assert switch.is_on is True
+        switch.async_write_ha_state.assert_called_once()
+        assert full_coordinator._push_retry_at > time.monotonic()
+
+    async def test_refused_token_warns_once_until_it_is_accepted(
+        self, full_coordinator, mock_api, caplog
+    ):
+        self._unregistered(full_coordinator)
+
+        async def _retry(accepted):
+            caplog.clear()
+            mock_api.register_app_token.return_value = accepted
+            full_coordinator._push_retry_at = 0.0
+            await full_coordinator.ensure_notifications_running()
+            return [r.levelname for r in caplog.records if "did not accept" in r.message]
+
+        with caplog.at_level(logging.DEBUG):
+            assert await _retry(False) == ["WARNING"]
+            assert await _retry(False) == ["DEBUG"]
+            assert await _retry(True) == []
+            assert await _retry(False) == ["WARNING"]
 
     async def test_start_notifications_reports_a_failed_registration(self, full_coordinator):
         self._unregistered(full_coordinator, register_error=RuntimeError("boom"))
