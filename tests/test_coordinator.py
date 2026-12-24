@@ -141,6 +141,7 @@ def coordinator(mock_hass, mock_api, pairing):
         coord.async_set_updated_data = MagicMock()
         coord.async_update_listeners = MagicMock()
         coord._wake_lock = asyncio.Lock()
+        coord._session_lock = asyncio.Lock()
         coord._wake = None
         coord._last_divert_response = None
         coord._photo_fetch_pending = False
@@ -1224,6 +1225,38 @@ class TestNotificationLifecycle:
 
         listener.register.assert_not_awaited()
 
+    async def test_stopped_while_registering_stays_stopped(self, full_coordinator):
+        """Unloaded during a retry: the listener must not come back afterwards."""
+        listener = self._unregistered(full_coordinator)
+        full_coordinator._push_retry_at = 0.0
+
+        async def _register():
+            listener.is_stopped = True
+            return "fcm_tok"
+
+        listener.register = AsyncMock(side_effect=_register)
+        await full_coordinator.ensure_notifications_running()
+
+        listener.start.assert_not_awaited()
+
+    async def test_stopped_while_registering_keeps_the_retry_of_a_refused_token(
+        self, full_coordinator, mock_api
+    ):
+        """Switched off during a retry Fermax refused: switching on offers it again."""
+        listener = self._unregistered(full_coordinator)
+        full_coordinator._push_retry_at = 0.0
+        mock_api.register_app_token.return_value = False
+
+        async def _register():
+            listener.is_stopped = True
+            return "fcm_tok"
+
+        listener.register = AsyncMock(side_effect=_register)
+        await full_coordinator.ensure_notifications_running()
+
+        listener.start.assert_not_awaited()
+        assert full_coordinator._push_retry_at > time.monotonic()
+
     async def test_failed_retry_is_rescheduled(self, full_coordinator, mock_api):
         self._unregistered(full_coordinator, register_error=RuntimeError("boom"))
         full_coordinator._push_retry_at = time.monotonic() - 1
@@ -1576,7 +1609,7 @@ class TestHandleNotification:
         self._fire(full_coordinator, self._call_data())
 
         assert full_coordinator._start_stream.call_args.kwargs["receive_only"] is False
-        full_coordinator._auto_respond.assert_called_once()
+        full_coordinator._auto_respond.assert_called_once_with(None)
 
     def test_auto_respond_skipped_without_audio_file(self, full_coordinator):
         _close_coro_tasks(full_coordinator)
@@ -1850,6 +1883,40 @@ class TestStreamLifecycle:
         assert full_coordinator.stream_session is second
         assert full_coordinator._camera_active is True
 
+    async def test_rooms_announced_together_leave_only_the_last_one(self, full_coordinator):
+        full_coordinator.notification_listener = MagicMock(fcm_token="fcm_tok")
+        stopping = []
+
+        def _session(**kwargs):
+            session = MagicMock(latest_frame=None, room=kwargs["room_id"])
+
+            async def _stop():
+                if session not in stopping:  # like the real one, only the first call waits
+                    stopping.append(session)
+                    await asyncio.sleep(0.01)
+
+            session.stop = _stop
+            session.start = AsyncMock(return_value=True)
+            return session
+
+        full_coordinator._stream_session = _session(room_id="old")
+        with (
+            patch(
+                "custom_components.fermax_blue.coordinator.FermaxStreamSession",
+                side_effect=_session,
+            ),
+            patch("custom_components.fermax_blue.coordinator.async_dispatcher_send"),
+            patch("custom_components.fermax_blue.coordinator.async_call_later"),
+        ):
+            url = "https://signaling-pro-duoxme.fermax.io"
+            await asyncio.gather(
+                full_coordinator._start_stream("room1", url, "ftok"),
+                full_coordinator._start_stream("room2", url, "ftok"),
+            )
+
+        assert full_coordinator.stream_session.room == "room2"
+        assert [s.room for s in stopping] == ["old", "room1"]
+
     async def test_old_stop_cannot_clear_a_replacement_call(self, full_coordinator):
         stopping = asyncio.Event()
         finish_stop = asyncio.Event()
@@ -1990,7 +2057,26 @@ class TestAutoRespond:
 
         session.send_audio.assert_awaited_once_with("/config/answer.mp3")
 
-    async def test_gives_up_when_stream_never_starts(self, full_coordinator):
+    async def test_waits_for_the_calls_own_session(self, full_coordinator):
+        """A preview was live when the call came in: the answer is not for it."""
+        preview = MagicMock(is_active=True, send_audio=AsyncMock())
+        call = MagicMock(is_active=True, send_audio=AsyncMock(return_value=True))
+        full_coordinator._stream_session = preview
+        full_coordinator._auto_response_file = "/config/answer.mp3"
+
+        async def _call_starts(_seconds):
+            full_coordinator._stream_session = call
+
+        with patch(
+            "custom_components.fermax_blue.coordinator.asyncio.sleep", side_effect=_call_starts
+        ) as sleep:
+            await full_coordinator._auto_respond(preview)
+
+        preview.send_audio.assert_not_awaited()
+        call.send_audio.assert_awaited_once_with("/config/answer.mp3")
+        assert sleep.await_count == 2  # one poll, then the audio transport delay
+
+    async def test_gives_up_when_stream_never_starts(self, full_coordinator, caplog):
         full_coordinator._stream_session = None
         full_coordinator._auto_response_file = "/config/answer.mp3"
 
@@ -2000,6 +2086,17 @@ class TestAutoRespond:
             await full_coordinator._auto_respond()
 
         assert sleep.await_count == 20  # polled the whole window, then bailed
+        assert "Auto-response not sent" in caplog.text
+
+    async def test_audio_that_did_not_play_is_reported(self, full_coordinator, caplog):
+        session = MagicMock(is_active=True, send_audio=AsyncMock(return_value=False))
+        full_coordinator._stream_session = session
+        full_coordinator._auto_response_file = "/config/answer.mp3"
+
+        with patch("custom_components.fermax_blue.coordinator.asyncio.sleep", new=AsyncMock()):
+            await full_coordinator._auto_respond()
+
+        assert "Auto-response not sent" in caplog.text
 
 
 class TestPositiveInt:
@@ -2112,6 +2209,26 @@ class TestEnsureStream:
         coordinator.start_camera_preview = AsyncMock(return_value=MagicMock())
         with patch("custom_components.fermax_blue.coordinator.WEBRTC_START_TIMEOUT", 0):
             assert await coordinator.ensure_stream() is None
+
+    async def test_next_viewer_after_a_timeout_wakes_it_again(self, coordinator):
+        async def _preview():
+            coordinator._camera_active = True
+            return MagicMock()
+
+        coordinator.start_camera_preview = AsyncMock(side_effect=_preview)
+        with patch("custom_components.fermax_blue.coordinator.WEBRTC_START_TIMEOUT", 0):
+            await coordinator.ensure_stream()
+            await coordinator.ensure_stream()
+        assert coordinator.start_camera_preview.await_count == 2
+
+    async def test_timeout_does_not_wake_over_a_room_being_joined(self, coordinator):
+        coordinator._camera_active = True
+        coordinator._stream_session = MagicMock(is_active=False)
+        coordinator.start_camera_preview = AsyncMock()
+        with patch("custom_components.fermax_blue.coordinator.WEBRTC_START_TIMEOUT", 0):
+            await coordinator.ensure_stream()
+            await coordinator.ensure_stream()
+        coordinator.start_camera_preview.assert_not_awaited()
 
     async def test_concurrent_viewers_wake_the_intercom_once(self, coordinator):
         """A second auto-on while the first is pending answers 409 (#98)."""

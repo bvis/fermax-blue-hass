@@ -151,6 +151,17 @@ class TestReceiveOnlySession:
         )
         assert session._signaling._send_hangup is False
 
+    def test_a_session_that_has_not_picked_up_yet_would_not_hang_up(self, tmp_path):
+        """A start that fails before answering must not end the visitor's call."""
+        session = FermaxStreamSession(
+            signaling_url="https://signaling-pro-duoxme.fermax.io",
+            oauth_token="",
+            fcm_token="",
+            room_id="r1",
+            media_root=str(tmp_path),
+        )
+        assert session._signaling._send_hangup is False
+
 
 class TestSignalingHangup:
     """Hangup is only sent for sessions that could have picked up."""
@@ -449,6 +460,33 @@ class TestSignalingConnect:
         )
 
 
+class TestSignalingStoppedWhileJoining:
+    """disconnect() during join_call: no room, and nothing logged as a failure."""
+
+    @pytest.mark.parametrize("answer", [_join_response(), TimeoutError("no answer")])
+    async def test_join_interrupted_by_a_stop(self, answer, caplog):
+        joining, release = asyncio.Event(), asyncio.Event()
+
+        class SlowJoinClient(FakeSioClient):
+            async def call(self, event, data=None, timeout=None):  # noqa: ASYNC109
+                joining.set()
+                await release.wait()
+                return await super().call(event, data, timeout)
+
+        fake = SlowJoinClient({"join_call": answer})
+        client = FermaxSignalingClient()
+        with _patched_sio(fake), caplog.at_level(logging.WARNING):
+            connecting = asyncio.create_task(client.connect("room1"))
+            await joining.wait()
+            await client.disconnect()
+            release.set()
+            assert await connecting is None
+
+        assert fake.connected is False
+        assert client.room_join_result is None
+        assert caplog.records == []
+
+
 class TestSignalingCalls:
     """transport_consume / transport_connect / pickup request-response handling."""
 
@@ -719,6 +757,30 @@ class TestStartFailures:
         session._signaling = MagicMock(connect=AsyncMock(return_value=None), disconnect=AsyncMock())
 
         assert await session.start() is False
+        session._signaling.disconnect.assert_awaited_once()  # no socket left open
+
+    async def test_stop_while_connecting_closes_the_socket_quietly(self, tmp_path, caplog):
+        """A newer room replaces this one before its handshake is over."""
+        connecting, release = asyncio.Event(), asyncio.Event()
+
+        class SlowSioClient(FakeSioClient):
+            async def connect(self, url, transports=None):
+                connecting.set()
+                await release.wait()
+                await super().connect(url, transports)
+
+        fake = SlowSioClient({"join_call": _join_response()})
+        session = _bare_session(str(tmp_path))
+        with _patched_sio(fake), caplog.at_level(logging.WARNING):
+            starting = asyncio.create_task(session.start())
+            await connecting.wait()
+            await session.stop()
+            release.set()
+            assert await starting is False
+
+        assert fake.connected is False
+        assert fake.calls == []  # the room is never joined
+        assert caplog.records == []  # stopped on purpose: nothing to report
 
     async def test_video_consume_failure_returns_false(self, tmp_path):
         session, _send_transport, patches = _mocked_session(tmp_path, receive_only=True)
@@ -729,7 +791,31 @@ class TestStartFailures:
                 stack.enter_context(p)
             assert await session.start() is False
 
-        await session.stop()
+        session._signaling.disconnect.assert_awaited_once()
+
+    async def test_stop_while_answering_leaves_nothing_running(self, tmp_path):
+        env = _pickup_session(tmp_path)
+        answering, release = asyncio.Event(), asyncio.Event()
+        produce = env.send_transport.produce.side_effect
+
+        async def _slow_produce(**kwargs):
+            answering.set()
+            await release.wait()
+            return await produce(**kwargs)
+
+        env.send_transport.produce = AsyncMock(side_effect=_slow_produce)
+        with contextlib.ExitStack() as stack:
+            for p in env.patches:
+                stack.enter_context(p)
+            starting = asyncio.create_task(env.session.start())
+            await answering.wait()
+            await env.session.stop()
+            release.set()
+            assert await starting is False
+
+        assert env.session.is_active is False
+        env.producer.close.assert_awaited_once()
+        assert env.session._frame_task is None or env.session._frame_task.done()
 
 
 def _pickup_session(tmp_path):
@@ -953,6 +1039,24 @@ class TestGrabFrames:
 
         assert session.latest_frame_raw.startswith(b"\xff\xd8")
         assert session._recording_frames == []
+
+    async def test_video_ending_on_its_own_saves_and_hangs_up(self, tmp_path):
+        """Connection lost: no hang-up event will come to close the session."""
+        session = _bare_session(str(tmp_path))
+        session._active = True
+        session._relay = PassthroughRelay()
+        await session._init_recording()
+        session._signaling = MagicMock(disconnect=AsyncMock())
+        session._consumer = MagicMock(
+            track=ScriptedTrack([FakeVideoFrame() for _ in range(3)]), close=AsyncMock()
+        )
+
+        session._frame_task = asyncio.create_task(session._grab_frames())
+        await session._frame_task
+        await session._end_task
+
+        session._signaling.disconnect.assert_awaited_once()
+        assert list(tmp_path.rglob("*.mp4"))
 
     async def test_unexpected_error_ends_session(self):
         class BrokenFrame:
