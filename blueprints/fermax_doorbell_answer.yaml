@@ -72,7 +72,6 @@ triggers:
   - trigger: state
     entity_id: !input doorbell_event
     not_from:
-      - unknown
       - unavailable
     not_to:
       - unknown

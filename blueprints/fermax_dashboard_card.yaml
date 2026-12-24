@@ -62,8 +62,8 @@ cards:
           target:
             entity_id: media_player.YOUR_CAST_DEVICE   # Replace with your Google Hub / Android TV / Chromecast
           data:
-            media_content_id: "{{ states.camera.DEVICE_NAME_visitor.attributes.entity_picture }}"   # Replace DEVICE_NAME
-            media_content_type: image/jpeg
+            media_content_id: /api/camera_proxy_stream/camera.DEVICE_NAME_visitor   # Replace DEVICE_NAME
+            media_content_type: image/jpg
       - type: button
         entity: button.DEVICE_NAME_f1   # Replace
         name: F1

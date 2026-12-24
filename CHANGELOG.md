@@ -6,6 +6,11 @@
 
 ### Fixed
 - **Camera preview on WiFi monitors that list a street panel as a door (#221)** — the preview was asked through the street panel, which refused it, so the live view never started. It now goes to the monitor itself, as on any other WiFi monitor; monitors without WiFi keep going through the panel. Thanks @davidalvarezpulido for tracking it down and testing the fix.
+- **Actions that fail now say so** — a door, camera, F1 or guard call that couldn't reach Fermax shows a clear message instead of a technical error, `fermax_blue.send_audio` reports audio that didn't play, and the mute and visitor photo switches go back to their real position. A slow camera switch no longer holds up a door button.
+- **Steadier connection to Fermax** — slow answers get 10 seconds instead of 5, a session Fermax closes early is renewed and the action repeated, and a push registration Fermax refuses is tried again. On Home Assistant 2026.12 an outage is logged once as unavailable, not as an error.
+- **The first ring after installing was missed** — the doorbell blueprints ignored it. Import them again to get the fix; a restart still doesn't count as a ring.
+- **Setup keeps what you typed** — a wrong password takes you back to that field without emptying the rest. Reconfigure also works on an account that had no intercoms, and an unusual Firebase sender ID no longer stops the doors from loading.
+- **"Enviar a pantalla" on the dashboard card** — the button sent an address the screen couldn't open. Copy the card again, or change that button. The call event and photo on ring switch also get their icons.
 
 ## [1.3.0] - 2026-12-18
 
