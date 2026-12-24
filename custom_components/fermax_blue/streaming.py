@@ -869,6 +869,8 @@ class FermaxStreamSession:
         self._clock_scale: int | None = None
         self._encoded_tapped = False
         self._stopping = False
+        self._teardown_lock = asyncio.Lock()
+        self._end_task: asyncio.Task[None] | None = None
         # Whether every frame must be decoded (an MJPEG viewer is watching);
         # otherwise only keyframes are, for the stills and the snapshot
         self._full_decode = full_decode or (lambda: True)
@@ -1020,12 +1022,18 @@ class FermaxStreamSession:
 
     async def start(self) -> bool:
         """Start the full streaming pipeline."""
+        started = False
         try:
-            return await self._start_inner()
+            started = await self._start_inner()
         except Exception:
             _LOGGER.exception("Failed to start stream session")
-            await self.stop()
+        if self._stopping:
+            # Stopped while starting: release what was opened after that
+            await self._teardown()
             return False
+        if not started:
+            await self.stop()
+        return started
 
     async def _start_inner(self) -> bool:
         global _PYMEDIASOUP_PATCHED
@@ -1427,6 +1435,10 @@ class FermaxStreamSession:
             self._active = False
             if self._on_end:
                 self._on_end()
+            if not self._stopping:
+                # The video ended on its own (connection lost, bad frame):
+                # nobody else is left to save the recording and hang up
+                self._end_task = asyncio.create_task(self.stop())
 
     async def stop(self) -> None:
         """Stop the streaming session and clean up (idempotent).
@@ -1438,6 +1450,14 @@ class FermaxStreamSession:
         if self._stopping:
             return
         self._stopping = True
+        await self._teardown()
+
+    async def _teardown(self) -> None:
+        """Save the recording and release everything the session holds."""
+        async with self._teardown_lock:
+            await self._teardown_locked()
+
+    async def _teardown_locked(self) -> None:
         self._active = False
 
         if self._frame_task and not self._frame_task.done():
