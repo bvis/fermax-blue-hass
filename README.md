@@ -240,7 +240,7 @@ The camera advertises a WebRTC stream served through Home Assistant's bundled go
 
 - **Opening the card wakes the intercom.** While the intercom is idle, the card shows the last snapshot with a progress bar (red if the intercom could not be woken) and the integration requests a preview, exactly like pressing `button.<name>_camera_preview`; the live picture arrives a few seconds later (up to half a minute on a cold panel). If a session is already running (a ring preview, a recording), the viewer joins it.
 - **The session ends on its own**, after the configured stream duration (or the 90 s conversation once you have talked), exactly like in the app. The card then keeps the last picture and switches to the next session on its own (a ring, the camera preview button), without waking the intercom; that session is watched only, so reopen the card with the microphone to talk.
-- **Talking back needs a card that captures the microphone.** Home Assistant's own cards play video and audio only for now. The [WebRTC card](https://github.com/AlexxIT/WebRTC) does capture it:
+- **Talking back from Home Assistant's own cards** works from Home Assistant 2026.11 on, while that feature is in preview: turn on **Two-way audio** in **Settings → System → Labs** and a talk button appears on the live video. On older versions, or for a card that asks for the microphone right away, the [WebRTC card](https://github.com/AlexxIT/WebRTC) captures it too:
 
   ```yaml
   type: custom:webrtc-camera
@@ -263,7 +263,7 @@ The flow the integration is built for: someone rings, your phone shows a notific
 **Requirements**
 
 - Home Assistant reachable over **HTTPS** (Nabu Casa, a reverse proxy, DuckDNS…): browsers and the companion apps refuse microphone access on plain `http://`.
-- The **WebRTC card** from the Marketplace ([AlexxIT/WebRTC](https://github.com/AlexxIT/WebRTC)), set up with **its own go2rtc** (leave the URL empty in its setup dialog). Home Assistant's bundled go2rtc cannot be shared: it listens on a private socket only. The card is what captures the microphone; Home Assistant's own cards play video and audio only.
+- The **WebRTC card** from the Marketplace ([AlexxIT/WebRTC](https://github.com/AlexxIT/WebRTC)), set up with **its own go2rtc** (leave the URL empty in its setup dialog). Home Assistant's bundled go2rtc cannot be shared: it listens on a private socket only. The card is what captures the microphone in this view.
 
 **Dashboard** — [`blueprints/fermax_answer_dashboard.yaml`](blueprints/fermax_answer_dashboard.yaml)
 
@@ -479,7 +479,7 @@ The integration needs to register with Firebase Cloud Messaging. This happens au
 Press the "Camera preview" button to trigger the first stream. After that, the last frame will be saved and shown as preview even after restarts.
 
 ### No sound, or the microphone does nothing
-Sound comes with the WebRTC stream, so the card has to play the stream rather than the still image: `camera_view: live` on a picture-entity card, or the more-info dialog. Home Assistant's own cards do not capture the microphone yet; use a card that does (see [Live view and talk-back](#live-view-and-talk-back)) and open Home Assistant over **HTTPS** — browsers and the companion apps refuse microphone access on plain `http://`. Check the browser's site permissions if the microphone button stays muted.
+Sound comes with the WebRTC stream, so the card has to play the stream rather than the still image: `camera_view: live` on a picture-entity card, or the more-info dialog. To talk, turn on **Two-way audio** in Labs or use a card that captures the microphone (see [Live view and talk-back](#live-view-and-talk-back)) and open Home Assistant over **HTTPS** — browsers and the companion apps refuse microphone access on plain `http://`. Check the browser's site permissions if the microphone button stays muted.
 
 ### Diagnostics
 For troubleshooting, you can download diagnostics from **Settings** > **Devices & Services** > **Fermax Blue** > **3 dots menu** > **Download diagnostics**. Credentials are automatically redacted.
