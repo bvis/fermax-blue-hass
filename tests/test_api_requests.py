@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import json
 import logging
 from datetime import UTC, datetime
@@ -670,9 +669,28 @@ async def test_dropped_connection_repeats_only_a_read(method: str, sent: int) ->
         return _json({})
 
     wire.api._client = httpx.AsyncClient(transport=httpx.MockTransport(_drops_once))
-    with (
-        patch("asyncio.sleep", new=AsyncMock()),
-        contextlib.suppress(httpx.RemoteProtocolError),
-    ):
-        await wire.api._api_request(method, "/x")
+    with patch("asyncio.sleep", new=AsyncMock()):
+        if method == "post":
+            with pytest.raises(httpx.RemoteProtocolError):
+                await wire.api._api_request(method, "/x")
+        else:
+            await wire.api._api_request(method, "/x")
     assert len(wire.requests) == sent
+
+
+async def test_a_401_for_a_token_another_call_replaced_uses_the_new_one() -> None:
+    """No second login, and no pause, for a token that is no longer the current one."""
+    wire = _Wire()
+
+    def _late_401(request: httpx.Request) -> httpx.Response:
+        wire.requests.append(request)
+        if len(wire.requests) == 1:
+            wire.api._access_token = "tok-2"  # another call logged in meanwhile
+            return httpx.Response(401)
+        return _json([])
+
+    wire.api._client = httpx.AsyncClient(transport=httpx.MockTransport(_late_401))
+    await wire.api._api_request("get", "/x")
+
+    assert [r.headers["Authorization"] for r in wire.requests] == ["Bearer tok-1", "Bearer tok-2"]
+    assert wire.api._no_renewal_until == 0

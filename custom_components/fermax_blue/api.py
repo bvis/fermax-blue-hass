@@ -433,6 +433,8 @@ class FermaxBlueApi:
                 # Fermax can revoke a token early. A 401 means nothing ran, so
                 # any call can be repeated, door openings included
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 401:
+                    if token != self._access_token and attempt < MAX_RETRIES:
+                        continue  # another call already logged in again: use its token
                     if renewed:
                         # The token is not the problem: don't log in on every call
                         if time.monotonic() >= self._no_renewal_until:
