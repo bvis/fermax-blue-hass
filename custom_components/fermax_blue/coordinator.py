@@ -1159,6 +1159,8 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
             session = self._stream_session
             if session and session is not previous and session.is_active:
                 await asyncio.sleep(1)  # Extra delay for audio transport
+                if session is not self._stream_session:
+                    continue  # replaced meanwhile (camera switch): wait for the new one
                 if await session.send_audio(self._auto_response_file):
                     _LOGGER.info("Auto-response sent: %s", self._auto_response_file)
                 else:

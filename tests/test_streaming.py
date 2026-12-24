@@ -151,6 +151,17 @@ class TestReceiveOnlySession:
         )
         assert session._signaling._send_hangup is False
 
+    def test_a_session_that_has_not_picked_up_yet_would_not_hang_up(self, tmp_path):
+        """A start that fails before answering must not end the visitor's call."""
+        session = FermaxStreamSession(
+            signaling_url="https://signaling-pro-duoxme.fermax.io",
+            oauth_token="",
+            fcm_token="",
+            room_id="r1",
+            media_root=str(tmp_path),
+        )
+        assert session._signaling._send_hangup is False
+
 
 class TestSignalingHangup:
     """Hangup is only sent for sessions that could have picked up."""

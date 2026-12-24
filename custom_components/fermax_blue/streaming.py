@@ -850,7 +850,8 @@ class FermaxStreamSession:
             signaling_url=signaling_url,
             oauth_token=oauth_token,
             fcm_token=fcm_token,
-            send_hangup=not receive_only,
+            # Only a call we picked up is ours to end: pickup() turns this on
+            send_hangup=False,
         )
         self._receive_only = receive_only
         self._record = record
