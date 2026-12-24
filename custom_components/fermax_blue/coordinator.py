@@ -692,16 +692,26 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
     async def open_door(self, door_name: str = "GENERAL") -> bool:
         """Open a specific door. Uses in-call endpoint if stream is active."""
         success = False
+        door = self.pairing.access_doors.get(door_name)
 
-        # If there's an active stream, use the in-call endpoint
+        # If there's an active stream, use the in-call endpoint. It carries no
+        # door: it opens the session's panel, so another panel's door goes direct.
+        # A session on the unit itself (a WiFi monitor) is no panel's: in-call as ever
         context = self._incall_context()
-        if context:
+        panels = {d.panel_id for d in self.pairing.access_doors.values() if d.panel_id}
+        other_panel = bool(
+            context
+            and door
+            and door.panel_id
+            and context["device_id"] in panels
+            and door.panel_id != context["device_id"]
+        )
+        if context and not other_panel:
             success = await self.api.open_door_incall(**context)
             if not success:
                 _LOGGER.warning("In-call door open failed, falling back to the standard endpoint")
 
         if not success:
-            door = self.pairing.access_doors.get(door_name)
             if not door:
                 for d in self.pairing.access_doors.values():
                     door = d

@@ -9,6 +9,7 @@
 
 ### Fixed
 - **Camera preview on WiFi monitors that list a street panel as a door (#221)** — the preview was asked through the street panel, which refused it, so the live view never started. It now goes to the monitor itself, as on any other WiFi monitor; monitors without WiFi keep going through the panel. Thanks @davidalvarezpulido for tracking it down and testing the fix.
+- **Opening one panel's door while the camera shows another** — with two street panels, the door that opened was the one on screen, not the one you pressed. Each door now opens its own panel.
 
 ## [1.3.0] - 2026-12-18
 
