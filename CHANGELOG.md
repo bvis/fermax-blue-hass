@@ -14,6 +14,7 @@
 - **The first ring after installing was missed** — the doorbell blueprints ignored it. Import them again to get the fix; a restart still doesn't count as a ring.
 - **Setup keeps what you typed** — a wrong password takes you back to that field without emptying the rest. Reconfigure also works on an account that had no intercoms, and an unusual Firebase sender ID no longer stops the doors from loading.
 - **"Enviar a pantalla" on the dashboard card** — the button sent an address the screen couldn't open. Copy the card again, or change that button. The call event and photo on ring switch also get their icons.
+- **Opening one panel's door while the camera shows another** — with two street panels, the door that opened was the one on screen, not the one you pressed. Each door now opens its own panel.
 
 ## [1.3.0] - 2026-12-18
 
