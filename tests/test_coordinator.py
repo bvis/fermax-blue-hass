@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -41,6 +41,7 @@ from custom_components.fermax_blue.const import (
 from custom_components.fermax_blue.coordinator import (
     CAMERA_TIMEOUT_SECONDS,
     DEFAULT_PREVIEW_TIMEOUT,
+    RING_PHOTO_RETRY_DELAYS,
     FermaxBlueCoordinator,
     _is_trusted_signaling_url,
     _positive_int,
@@ -144,7 +145,7 @@ def coordinator(mock_hass, mock_api, pairing):
         coord._session_lock = asyncio.Lock()
         coord._wake = None
         coord._last_divert_response = None
-        coord._photo_fetch_pending = False
+        coord._photo_pending_since = None
         coord._call_mode = CALL_MODE_NOTIFY
         coord._auto_response_file = ""
         coord._ring_preview = False
@@ -1006,7 +1007,7 @@ class TestAsyncUpdateData:
             return_value=[CallLogEntry("c1", "dev1", datetime(2026, 8, 9), photo_id="p1")]
         )
         mock_api.get_call_photo = AsyncMock(return_value=b"photo")
-        full_coordinator._photo_fetch_pending = True
+        full_coordinator._photo_pending_since = datetime(2026, 8, 9, tzinfo=UTC)
         threads = []
 
         def overlay(jpeg):
@@ -1052,7 +1053,7 @@ class TestAsyncUpdateData:
                 OpeningRecord(timestamp="2026-08-09T10:00:00Z", user="app", door="ZERO"),
             ]
         )
-        full_coordinator._photo_fetch_pending = True
+        full_coordinator._photo_pending_since = datetime(2026, 8, 9, tzinfo=UTC)
 
         await full_coordinator._async_update_data()
 
@@ -1063,7 +1064,7 @@ class TestAsyncUpdateData:
         # Overlay is a no-op on non-JPEG bytes, so the raw photo comes through
         assert full_coordinator.last_photo == b"raw-photo"
         assert full_coordinator._last_photo_id == "p2"
-        assert full_coordinator._photo_fetch_pending is False
+        assert full_coordinator._photo_pending_since is None
         assert full_coordinator.dnd_enabled is True
         assert full_coordinator.last_opening.door == "ZERO"
         mock_api.get_opening_history.assert_awaited_once_with(
@@ -1076,13 +1077,102 @@ class TestAsyncUpdateData:
         self._attach_listener(full_coordinator)
         entry = CallLogEntry("c1", "dev1", datetime(2026, 8, 9), photo_id="p1")
         mock_api.get_call_log = AsyncMock(return_value=[entry])
-        full_coordinator._photo_fetch_pending = True
+        full_coordinator._photo_pending_since = datetime(2026, 8, 9, tzinfo=UTC)
         full_coordinator._last_photo_id = "p1"
 
         await full_coordinator._async_update_data()
 
         mock_api.get_call_photo.assert_not_called()
-        assert full_coordinator._photo_fetch_pending is False
+        # That one is from an earlier ring: this ring's is still to come
+        assert full_coordinator._photo_pending_since is not None
+
+    async def test_previous_visitor_photo_is_not_taken_for_this_ring(
+        self, full_coordinator, mock_api
+    ):
+        # Right after the push Fermax's list still ends at the previous call
+        self._attach_listener(full_coordinator)
+        ring_at = datetime(2026, 8, 9, 10, 0, 5, tzinfo=UTC)
+        previous = CallLogEntry("c1", "dev1", ring_at - timedelta(hours=16), photo_id="p1")
+        mock_api.get_call_log = AsyncMock(return_value=[previous])
+        full_coordinator._photo_pending_since = ring_at
+
+        await full_coordinator._async_update_data()
+
+        mock_api.get_call_photo.assert_not_called()
+        assert full_coordinator.last_photo is None
+        assert full_coordinator.last_call is previous
+        assert full_coordinator.last_call_photo_loaded is False
+        assert full_coordinator._photo_pending_since == ring_at
+
+    async def test_ring_waits_until_its_own_photo_is_in(self, full_coordinator, mock_api):
+        self._attach_listener(full_coordinator)
+        _close_coro_tasks(full_coordinator)
+        ring_at = datetime(2026, 8, 9, 10, 0, 5, tzinfo=UTC)
+        previous = CallLogEntry("c1", "dev1", ring_at - timedelta(hours=16), photo_id="p1")
+        # The call is dated a little before its push arrives
+        listed = CallLogEntry("c2", "dev1", ring_at - timedelta(seconds=5))
+        complete = replace(listed, photo_id="p2")
+        mock_api.get_call_log = AsyncMock(
+            side_effect=[[previous], [previous, listed], [previous, complete], [previous, complete]]
+        )
+        # Listed before it can be downloaded
+        mock_api.get_call_photo = AsyncMock(side_effect=[None, b"raw-photo"])
+        full_coordinator._photo_pending_since = ring_at
+        full_coordinator.async_request_refresh = AsyncMock()
+        full_coordinator.async_update_listeners = MagicMock()
+
+        with patch(
+            "custom_components.fermax_blue.coordinator.asyncio.sleep", new_callable=AsyncMock
+        ) as sleep:
+            await full_coordinator._refresh_after_ring(ring_at)
+
+        full_coordinator.async_request_refresh.assert_awaited_once_with()
+        assert [c.args[0] for c in mock_api.get_call_photo.await_args_list] == ["p2", "p2"]
+        assert full_coordinator.last_photo == b"raw-photo"
+        assert full_coordinator.last_call_photo_loaded is True
+        assert full_coordinator._photo_pending_since is None
+        # It stops looking once the photo is in
+        assert mock_api.get_call_log.await_count == 4
+        assert sleep.await_count == 5
+        assert full_coordinator.async_update_listeners.call_count == 4
+
+    async def test_ring_without_photo_stops_looking(self, full_coordinator, mock_api):
+        self._attach_listener(full_coordinator)
+        ring_at = datetime(2026, 8, 9, 10, 0, 5, tzinfo=UTC)
+        full_coordinator._photo_pending_since = ring_at
+        full_coordinator.async_request_refresh = AsyncMock()
+        full_coordinator.async_update_listeners = MagicMock()
+
+        with patch(
+            "custom_components.fermax_blue.coordinator.asyncio.sleep", new_callable=AsyncMock
+        ):
+            await full_coordinator._refresh_after_ring(ring_at)
+
+        assert mock_api.get_call_log.await_count == len(RING_PHOTO_RETRY_DELAYS)
+        mock_api.get_call_photo.assert_not_called()
+
+    async def test_ring_during_the_download_waits_for_its_own_photo(
+        self, full_coordinator, mock_api
+    ):
+        self._attach_listener(full_coordinator)
+        _close_coro_tasks(full_coordinator)
+        ring_at = datetime(2026, 8, 9, 10, 0, 5, tzinfo=UTC)
+        next_ring = ring_at + timedelta(minutes=1)
+        entry = CallLogEntry("c1", "dev1", ring_at, photo_id="p1")
+        mock_api.get_call_log = AsyncMock(return_value=[entry])
+        full_coordinator._photo_pending_since = ring_at
+
+        async def download(_photo_id):
+            full_coordinator._photo_pending_since = next_ring
+            return b"raw-photo"
+
+        mock_api.get_call_photo = AsyncMock(side_effect=download)
+
+        await full_coordinator._async_update_data()
+
+        assert full_coordinator.last_photo == b"raw-photo"
+        assert full_coordinator._photo_pending_since == next_ring
+        assert full_coordinator.last_call_photo_loaded is False
 
     async def test_photo_not_fetched_without_pending_ring(self, full_coordinator, mock_api):
         self._attach_listener(full_coordinator)
@@ -1417,7 +1507,7 @@ class TestHandleNotification:
         )
 
         assert full_coordinator.doorbell_ringing is True
-        assert full_coordinator._photo_fetch_pending is True
+        assert full_coordinator._photo_pending_since is not None
         dispatch.assert_called_once_with(
             full_coordinator.hass, SIGNAL_DOORBELL_RING.format("dev1"), "ZERO", "room1"
         )
@@ -1529,7 +1619,7 @@ class TestHandleNotification:
         assert full_coordinator._start_stream.call_args.args[0] == "room9"
         assert full_coordinator._start_stream.call_args.kwargs["receive_only"] is False
         assert full_coordinator.doorbell_ringing is False
-        assert full_coordinator._photo_fetch_pending is False
+        assert full_coordinator._photo_pending_since is None
         dispatch.assert_not_called()  # no doorbell ring signal for auto-on
         mock_api.ack_notification.assert_called_once_with("auto1", is_call=False)
 

@@ -654,6 +654,7 @@ class TestLastCallSensor:
             answered=False,
         )
         mock_coordinator.last_call = call
+        mock_coordinator.last_call_photo_loaded = True
         mock_coordinator.call_log = [call]
         sensor = FermaxLastCallSensor(mock_coordinator)
         assert sensor.native_value == datetime(2026, 4, 5, 10, 30, tzinfo=UTC)
@@ -662,6 +663,7 @@ class TestLastCallSensor:
         assert attrs["call_id"] == "abc123"
         assert attrs["answered"] is False
         assert attrs["recent_calls"] == 1
+        assert attrs["photo_loaded"] is True
 
 
 class TestSensorDescriptors:

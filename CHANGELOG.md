@@ -19,6 +19,7 @@
 - **Setup keeps what you typed** — a wrong password takes you back to that field without emptying the rest. Reconfigure also works on an account that had no intercoms, and an unusual Firebase sender ID no longer stops the doors from loading.
 - **"Enviar a pantalla" on the dashboard card** — the button sent an address the screen couldn't open. Copy the card again, or change that button. The call event and photo on ring switch also get their icons.
 - **Opening one panel's door while the camera shows another** — with two street panels, the door that opened was the one on screen, not the one you pressed. Each door now opens its own panel.
+- **The visitor photo was the previous visitor's** — it was looked up once, right after the ring, when Fermax still listed the previous call as the last one. The integration now keeps looking for up to about two minutes until the photo of that ring is there. `sensor.<name>_last_call` has a new `photo_loaded` attribute, so an automation can wait for it before sending the picture.
 
 ## [1.3.0] - 2026-12-18
 
