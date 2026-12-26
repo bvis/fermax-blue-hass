@@ -146,6 +146,7 @@ def coordinator(mock_hass, mock_api, pairing):
         coord._wake = None
         coord._last_divert_response = None
         coord._photo_pending_since = None
+        coord._call_log_lock = asyncio.Lock()
         coord._call_mode = CALL_MODE_NOTIFY
         coord._auto_response_file = ""
         coord._ring_preview = False
@@ -827,6 +828,7 @@ def full_coordinator(mock_hass, mock_api, pairing):
     coord.config_entry = _entry(mock_hass)
     coord.data = {}
     coord.async_set_updated_data = MagicMock()
+    coord.async_update_listeners = MagicMock()
     return coord
 
 
@@ -1174,6 +1176,38 @@ class TestAsyncUpdateData:
         assert full_coordinator._photo_pending_since == next_ring
         assert full_coordinator.last_call_photo_loaded is False
 
+    async def test_slow_download_does_not_replace_a_newer_rings_photo(
+        self, full_coordinator, mock_api
+    ):
+        self._attach_listener(full_coordinator)
+        _close_coro_tasks(full_coordinator)
+        first_ring = datetime(2026, 8, 9, 10, 0, 5, tzinfo=UTC)
+        second_ring = first_ring + timedelta(minutes=1)
+        first = CallLogEntry("c1", "dev1", first_ring, photo_id="p1")
+        second = CallLogEntry("c2", "dev1", second_ring, photo_id="p2")
+        mock_api.get_call_log = AsyncMock(side_effect=[[first], [first, second]])
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def download(photo_id):
+            if photo_id == "p1":
+                started.set()
+                await release.wait()
+            return photo_id.encode()
+
+        mock_api.get_call_photo = AsyncMock(side_effect=download)
+        full_coordinator._photo_pending_since = first_ring
+        slow = asyncio.create_task(full_coordinator._update_call_log())
+        await started.wait()
+        full_coordinator._photo_pending_since = second_ring
+        newer = asyncio.create_task(full_coordinator._update_call_log())
+        # Long enough for the newer look to finish if nothing held it back
+        await asyncio.sleep(0.05)
+        release.set()
+        await asyncio.gather(slow, newer)
+
+        assert full_coordinator.last_photo == b"p2"
+        assert full_coordinator.last_call_photo_loaded is True
+
     async def test_photo_not_fetched_without_pending_ring(self, full_coordinator, mock_api):
         self._attach_listener(full_coordinator)
         entry = CallLogEntry("c1", "dev1", datetime(2026, 8, 9), photo_id="p1")
@@ -1513,6 +1547,29 @@ class TestHandleNotification:
         )
         # ACK falls back to the persistent id and flags the message as a call
         mock_api.ack_notification.assert_called_once_with("ring1", is_call=True)
+
+    def test_ring_says_the_photo_is_not_in_before_automations_hear_it(self, full_coordinator):
+        _close_coro_tasks(full_coordinator)
+        full_coordinator._last_call = CallLogEntry(
+            "c1", "dev1", datetime(2026, 8, 9, tzinfo=UTC), photo_id="p1"
+        )
+        full_coordinator._last_photo_id = "p1"
+        assert full_coordinator.last_call_photo_loaded is True
+        order = []
+        full_coordinator.async_update_listeners = MagicMock(
+            side_effect=lambda: order.append(full_coordinator.last_call_photo_loaded)
+        )
+
+        with (
+            patch(
+                "custom_components.fermax_blue.coordinator.async_dispatcher_send",
+                side_effect=lambda *_: order.append("ring"),
+            ),
+            patch("custom_components.fermax_blue.coordinator.async_call_later"),
+        ):
+            full_coordinator._handle_notification(self._call_data(), "ring-order")
+
+        assert order == [False, "ring"]
 
     def test_call_taken_elsewhere_fires_and_ends_that_ring(self, full_coordinator, mock_api):
         # Answered on the monitor or the app: automations hear it now (#197)

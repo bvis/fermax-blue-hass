@@ -216,7 +216,7 @@ For each paired intercom device, the integration creates:
 | `sensor.<name>_wifi_signal` | Sensor | WiFi signal strength (0-4 bars) |
 | `sensor.<name>_status` | Sensor | Device activation status |
 | `sensor.<name>_last_opening` | Sensor | Last door opening timestamp (with user, door, guest attributes) |
-| `sensor.<name>_last_call` | Sensor | Last call/doorbell ring timestamp (with call_id, answered, recent_calls count). `photo_loaded` turns true once the visitor's photo of that call is the one downloaded |
+| `sensor.<name>_last_call` | Sensor | Last call/doorbell ring timestamp (with call_id, answered, recent_calls count). `photo_loaded` turns true once the visitor's photo of that call is the one downloaded; opening the live view later replaces the camera's picture |
 | `switch.<name>_notifications` | Switch | Enable/disable push notifications |
 | `switch.<name>_dnd` | Switch | Mute calls in Home Assistant (the monitor and the phones still ring) |
 | `switch.<name>_photo_caller` | Switch | Enable/disable automatic visitor photos |
