@@ -150,6 +150,7 @@ class FermaxSensor(FermaxBlueEntity, SensorEntity):
                 "device_id": last.device_id,
                 "answered": last.answered,
                 "photo_id": last.photo_id,
+                "photo_loaded": self.coordinator.last_call_photo_loaded,
             }
             attrs["recent_calls"] = len(self.coordinator.call_log)
             return attrs

@@ -11,7 +11,7 @@ import time
 from collections import deque
 from collections.abc import Coroutine
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -22,6 +22,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from ._compat import UpdateFailedUnreachable, httpx
 from .api import (
@@ -70,6 +71,11 @@ DEFAULT_PREVIEW_TIMEOUT = 29
 # FCM re-delivers recent notifications when the listener reconnects after a
 # reload/restart, causing phantom doorbell rings. Ignore them briefly.
 NOTIFICATION_GRACE_PERIOD = 10
+# Fermax lists a call, and its photo, some time after its push: seconds between
+# the looks at the call log that follow a ring
+RING_PHOTO_RETRY_DELAYS = (3, 5, 10, 15, 30, 60)
+# The call is dated a few seconds before its push reaches us
+RING_CALL_DATE_MARGIN = timedelta(seconds=15)
 # Wake-up progress drawn on the waiting image: each stage creeps towards the
 # next one, so the bar keeps moving while the cloud or the intercom is slow
 WAKE_STAGES = {"request": (2, 30), "accepted": (30, 60), "joining": (60, 95)}
@@ -135,7 +141,9 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         # (stage, monotonic time it was reached); stage "failed" or a WAKE_STAGES key
         self._wake: tuple[str, float] | None = None
 
-        self._photo_fetch_pending: bool = False
+        # When the ring whose photo is still to come was heard
+        self._photo_pending_since: datetime | None = None
+        self._call_log_lock = asyncio.Lock()
         self._doorbell_reset_unsub: CALLBACK_TYPE | None = None
         self._camera_timeout_unsub: CALLBACK_TYPE | None = None
         self._dnd_enabled: bool | None = None
@@ -336,6 +344,16 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         return self._last_call
 
     @property
+    def last_call_photo_loaded(self) -> bool:
+        """Return whether the photo of the last call has been downloaded."""
+        return bool(
+            self._photo_pending_since is None
+            and self._last_call
+            and self._last_call.photo_id
+            and self._last_call.photo_id == self._last_photo_id
+        )
+
+    @property
     def call_log(self) -> list[CallLogEntry]:
         """Return recent call log entries."""
         return self._call_log
@@ -345,12 +363,65 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         """Return the active stream session, if any."""
         return self._stream_session
 
+    async def _update_call_log(self) -> None:
+        """Fetch the call log and, after a ring, the photo of that call."""
+        if not (self.notification_listener and self.notification_listener.fcm_token):
+            return
+        # One look at a time: an older ring's slow download must not end up on
+        # top of a newer ring's photo
+        async with self._call_log_lock:
+            try:
+                call_log = await self.api.get_call_log(self.notification_listener.fcm_token)
+                self._call_log = call_log
+                if not call_log:
+                    return
+                latest = self._last_call = max(call_log, key=lambda c: c.call_date)
+
+                # Until Fermax lists the call that just rang, the newest one is the
+                # previous visitor's: keep waiting instead of taking its photo
+                ring_at = self._photo_pending_since
+                if ring_at is None or not latest.photo_id or latest.photo_id == self._last_photo_id:
+                    return
+                call_date = latest.call_date
+                if call_date.tzinfo is None:
+                    call_date = call_date.replace(tzinfo=UTC)
+                if call_date < ring_at - RING_CALL_DATE_MARGIN:
+                    return
+
+                photo = await self.api.get_call_photo(latest.photo_id)
+                if photo:
+                    # Badge only the preview; the call photo saved
+                    # to /media stays clean
+                    self._last_photo = await asyncio.to_thread(
+                        self._overlay_snapshot_indicator, photo
+                    )
+                    self._last_photo_id = latest.photo_id
+                    # A ring heard during the download still waits for its own
+                    if self._photo_pending_since == ring_at:
+                        self._photo_pending_since = None
+                    self._background(self._save_call_photo(photo), "call photo")
+            except Exception as err:
+                _LOGGER.debug("Failed to fetch call log/photo (%s)", describe_error(err))
+
+    async def _refresh_after_ring(self, ring_at: datetime) -> None:
+        """Refresh, then look at the call log until this ring's photo is in.
+
+        With no photo by the last look, the regular poll can still find it.
+        """
+        await self.async_request_refresh()
+        for delay in RING_PHOTO_RETRY_DELAYS:
+            await asyncio.sleep(delay)
+            if self._photo_pending_since != ring_at:
+                return  # Got it, or a newer ring is looking for its own
+            await self._update_call_log()
+            self.async_update_listeners()
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from the API.
 
         Only fetches device info on each poll (1 API call per 5 min).
-        Call log and photos are only fetched after a doorbell ring event
-        to minimize unnecessary API requests.
+        Photos are only fetched after a doorbell ring event to minimize
+        unnecessary API requests.
         """
         try:
             device_info = await self.api.get_device_info(self.pairing.device_id)
@@ -367,30 +438,7 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
 
         self.device_info = device_info
 
-        # Fetch call log if FCM token is available
-        if self.notification_listener and self.notification_listener.fcm_token:
-            try:
-                call_log = await self.api.get_call_log(self.notification_listener.fcm_token)
-                self._call_log = call_log
-                if call_log:
-                    self._last_call = max(call_log, key=lambda c: c.call_date)
-
-                    # Fetch photo only after a doorbell ring
-                    if self._photo_fetch_pending:
-                        self._photo_fetch_pending = False
-                        latest = self._last_call
-                        if latest.photo_id and latest.photo_id != self._last_photo_id:
-                            photo = await self.api.get_call_photo(latest.photo_id)
-                            if photo:
-                                # Badge only the preview; the call photo saved
-                                # to /media stays clean
-                                self._last_photo = await asyncio.to_thread(
-                                    self._overlay_snapshot_indicator, photo
-                                )
-                                self._last_photo_id = latest.photo_id
-                                self._background(self._save_call_photo(photo), "call photo")
-            except Exception as err:
-                _LOGGER.debug("Failed to fetch call log/photo (%s)", describe_error(err))
+        await self._update_call_log()
 
         # Fetch DND status
         if self.notification_listener and self.notification_listener.fcm_token:
@@ -663,7 +711,9 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         if notification_type == "Call":
             self._doorbell_ringing = True
             self._ring_room_id = room_id
-            self._photo_fetch_pending = True
+            ring_at = self._photo_pending_since = dt_util.utcnow()
+            # photo_loaded goes false before automations hear the ring
+            self.async_update_listeners()
 
             # Per device, whatever door rang: the push's AccessDoorKey does not
             # match the door names of every pairing type (#97). The raw key still
@@ -685,8 +735,8 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
                 self.hass, DOORBELL_RESET_SECONDS, self._end_ringing
             )
 
-            # Trigger a data refresh to get any new photos
-            self._background(self.async_request_refresh(), "refresh after ring")
+            # Trigger a data refresh and wait for the visitor's photo
+            self._background(self._refresh_after_ring(ring_at), "refresh after ring")
         elif event_type := CALL_STATUS_EVENTS.get(notification_type):
             # Taken or hung up on the monitor or the app: automations hear it
             # now, and the ring of that same call stops without its timer (#197)
