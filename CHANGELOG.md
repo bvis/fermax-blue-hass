@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.4.0] - unreleased
+## [1.4.0] - 2026-12-27
 
 **No rush:** Home Assistant's own cards get a talk button, the camera preview works on WiFi monitors that list a street panel among their doors, and live views, door openings and failed actions behave better. Install it whenever it suits you.
 
