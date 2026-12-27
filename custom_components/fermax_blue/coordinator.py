@@ -372,9 +372,10 @@ class FermaxBlueCoordinator(DataUpdateCoordinator):
         async with self._call_log_lock:
             try:
                 call_log = await self.api.get_call_log(self.notification_listener.fcm_token)
-                self._call_log = call_log
+                # Also what a refused request gives: keep the last known calls
                 if not call_log:
                     return
+                self._call_log = call_log
                 latest = self._last_call = max(call_log, key=lambda c: c.call_date)
 
                 # Until Fermax lists the call that just rang, the newest one is the
