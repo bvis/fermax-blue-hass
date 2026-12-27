@@ -274,16 +274,19 @@ async def test_change_video_source_request_and_answer() -> None:
     assert answer == DivertResponse("r", "", 2.0, "", "")
 
 
-async def test_call_log_is_asked_for_this_app_and_read_whole() -> None:
+async def test_call_log_is_asked_for_this_app_and_read_whole(caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.fermax_blue.api")
     wire = _Wire(
         _json(
             [
                 {
-                    "id": "call1",
+                    "registryId": "call1",
                     "deviceId": "dev1",
                     "callDate": "2026-01-02T03:04:05+00:00",
+                    "registerCall": "M",
+                    "isAutoon": False,
                     "photoId": "photo1",
-                    "answered": True,
+                    "roomId": "dev1_1767323045000",
                 },
                 {"callDate": "2026-01-03T00:00:00+00:00"},
             ]
@@ -296,9 +299,10 @@ async def test_call_log_is_asked_for_this_app_and_read_whole() -> None:
         query={"appToken": "fcm1", "callRegistryType": "all"},
     )
     assert entries == [
-        CallLogEntry("call1", "dev1", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC), "photo1", True),
+        CallLogEntry("call1", "dev1", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC), "photo1", False),
         CallLogEntry("", "", datetime(2026, 1, 3, tzinfo=UTC), None, False),
     ]
+    assert "registerCall=M isAutoon=False" in caplog.text
 
 
 async def test_call_photo_is_fetched_by_id_and_decoded() -> None:
