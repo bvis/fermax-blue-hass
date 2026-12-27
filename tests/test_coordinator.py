@@ -1200,13 +1200,24 @@ class TestAsyncUpdateData:
         await started.wait()
         full_coordinator._photo_pending_since = second_ring
         newer = asyncio.create_task(full_coordinator._update_call_log())
-        # Long enough for the newer look to finish if nothing held it back
+        # Long enough for the newer look to start if nothing held it back
         await asyncio.sleep(0.05)
+        assert mock_api.get_call_log.await_count == 1
         release.set()
         await asyncio.gather(slow, newer)
 
         assert full_coordinator.last_photo == b"p2"
         assert full_coordinator.last_call_photo_loaded is True
+
+    async def test_empty_answer_keeps_the_last_known_calls(self, full_coordinator, mock_api):
+        self._attach_listener(full_coordinator)
+        entry = CallLogEntry("c1", "dev1", datetime(2026, 8, 9), photo_id="p1")
+        mock_api.get_call_log = AsyncMock(side_effect=[[entry], []])
+
+        await full_coordinator._update_call_log()
+        await full_coordinator._update_call_log()
+
+        assert full_coordinator.call_log == [entry]
 
     async def test_photo_not_fetched_without_pending_ring(self, full_coordinator, mock_api):
         self._attach_listener(full_coordinator)
