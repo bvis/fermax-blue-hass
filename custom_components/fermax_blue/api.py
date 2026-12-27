@@ -630,9 +630,18 @@ class FermaxBlueApi:
 
         entries = []
         for item in response.json():
+            # registerCall says how the call ended; its codes are still unconfirmed,
+            # so they are only logged until `answered` can be read from them
+            _LOGGER.debug(
+                "Call of %s: registerCall=%s isAutoon=%s fields=%s",
+                item.get("callDate"),
+                item.get("registerCall"),
+                item.get("isAutoon"),
+                sorted(item),
+            )
             entries.append(
                 CallLogEntry(
-                    call_id=item.get("id", ""),
+                    call_id=item.get("registryId", ""),
                     device_id=item.get("deviceId", ""),
                     call_date=datetime.fromisoformat(
                         item.get("callDate", datetime.now(UTC).isoformat())

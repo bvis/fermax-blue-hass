@@ -7,6 +7,7 @@
 ### Fixed
 - **The visitor photo was the previous visitor's** — it was looked up once, right after the ring, when Fermax still listed the previous call as the last one. The integration now keeps looking for up to about two minutes until the photo of that ring is there. `sensor.<name>_last_call` has a new `photo_loaded` attribute, so an automation can wait for it before sending the picture. Thanks @rafeca for finding it and writing the fix.
 - **Recent calls no longer drop to zero** when Fermax fails to answer once: the last known list stays.
+- **The last call now has its `call_id`** — the attribute of `sensor.<name>_last_call` was always empty.
 
 ## [1.4.0] - 2026-12-27
 
