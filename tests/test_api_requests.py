@@ -283,12 +283,13 @@ async def test_call_log_is_asked_for_this_app_and_read_whole(caplog) -> None:
                     "registryId": "call1",
                     "deviceId": "dev1",
                     "callDate": "2026-01-02T03:04:05+00:00",
-                    "registerCall": "M",
+                    "registerCall": "P",
                     "isAutoon": False,
                     "photoId": "photo1",
                     "roomId": "dev1_1767323045000",
                 },
                 {"callDate": "2026-01-03T00:00:00+00:00"},
+                {"callDate": "2026-01-04T00:00:00+00:00", "registerCall": "M"},
             ]
         )
     )
@@ -299,10 +300,11 @@ async def test_call_log_is_asked_for_this_app_and_read_whole(caplog) -> None:
         query={"appToken": "fcm1", "callRegistryType": "all"},
     )
     assert entries == [
-        CallLogEntry("call1", "dev1", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC), "photo1", False),
+        CallLogEntry("call1", "dev1", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC), "photo1", True),
         CallLogEntry("", "", datetime(2026, 1, 3, tzinfo=UTC), None, False),
+        CallLogEntry("", "", datetime(2026, 1, 4, tzinfo=UTC), None, False),
     ]
-    assert "registerCall=M isAutoon=False" in caplog.text
+    assert "registerCall=P" in caplog.text
 
 
 async def test_call_photo_is_fetched_by_id_and_decoded() -> None:
