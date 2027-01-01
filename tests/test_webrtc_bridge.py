@@ -671,3 +671,102 @@ def test_camera_offers_the_talk_button_where_home_assistant_has_it():
     if not hasattr(ha_camera, "CameraEntityCapabilities"):
         pytest.skip("Home Assistant without two-way audio")
     assert FermaxCamera(_coordinator()).camera_entity_capabilities.two_way_audio
+
+
+class TestGo2RtcRegistration:
+    """Lazy registration in HA's bundled go2rtc for RTSP/HomeKit consumers."""
+
+    async def test_registers_stream_via_go2rtc_provider_without_preloading(self):
+        from homeassistant.components.camera.webrtc import DATA_WEBRTC_PROVIDERS
+
+        from custom_components.fermax_blue.webrtc_bridge import async_register_go2rtc_stream
+
+        provider = MagicMock()
+        provider.domain = "go2rtc"
+        provider._update_stream_source = AsyncMock()
+        provider._update_preload_stream = AsyncMock()
+        other = MagicMock()
+        other.domain = "other"
+        hass = MagicMock()
+        hass.data = {DATA_WEBRTC_PROVIDERS: {other, provider}}
+        camera = MagicMock(
+            entity_id="camera.fermax",
+            unique_id="dev1_camera",
+            platform=SimpleNamespace(platform_name="fermax_blue"),
+        )
+
+        assert await async_register_go2rtc_stream(hass, camera) is True
+        provider._update_stream_source.assert_awaited_once_with(camera)
+        provider._update_preload_stream.assert_not_awaited()
+
+    async def test_prefers_cameras_current_go2rtc_provider_over_stale_one(self):
+        from homeassistant.components.camera.webrtc import DATA_WEBRTC_PROVIDERS
+
+        from custom_components.fermax_blue.webrtc_bridge import async_register_go2rtc_stream
+
+        stale = MagicMock(domain="go2rtc")
+        stale._update_stream_source = AsyncMock()
+        current = MagicMock(domain="go2rtc")
+        current._update_stream_source = AsyncMock()
+        hass = MagicMock()
+        hass.data = {DATA_WEBRTC_PROVIDERS: {stale, current}}
+        camera = MagicMock(
+            entity_id="camera.fermax",
+            unique_id="dev1_camera",
+            platform=SimpleNamespace(platform_name="fermax_blue"),
+            _webrtc_provider=current,
+        )
+
+        assert await async_register_go2rtc_stream(hass, camera) is True
+        current._update_stream_source.assert_awaited_once_with(camera)
+        stale._update_stream_source.assert_not_awaited()
+
+    async def test_returns_false_without_go2rtc_provider(self):
+        from custom_components.fermax_blue.webrtc_bridge import async_register_go2rtc_stream
+
+        hass = MagicMock()
+        hass.data = {}
+        assert await async_register_go2rtc_stream(hass, MagicMock()) is False
+
+    async def test_returns_false_on_registration_error_without_leaking_token(self, caplog):
+        import logging
+
+        from homeassistant.components.camera.webrtc import DATA_WEBRTC_PROVIDERS
+
+        from custom_components.fermax_blue.webrtc_bridge import async_register_go2rtc_stream
+
+        secret_token = "SUPER_SECRET_WEBRTC_TOKEN_12345"
+        provider = MagicMock()
+        provider.domain = "go2rtc"
+        provider._update_stream_source = AsyncMock(
+            side_effect=RuntimeError(
+                f"PUT webrtc:ws://127.0.0.1:8123/api/fermax_blue/webrtc/{secret_token} failed"
+            )
+        )
+        hass = MagicMock()
+        hass.data = {DATA_WEBRTC_PROVIDERS: {provider}}
+        camera = MagicMock(entity_id="camera.fermax_visitor")
+
+        with caplog.at_level(logging.DEBUG, logger="custom_components.fermax_blue.webrtc_bridge"):
+            assert await async_register_go2rtc_stream(hass, camera) is False
+
+        assert secret_token not in caplog.text
+        assert "camera.fermax_visitor" in caplog.text
+        assert "RuntimeError" in caplog.text
+
+    def test_go2rtc_stream_name_matches_ha_identifier_convention(self):
+        from custom_components.fermax_blue.webrtc_bridge import go2rtc_stream_name
+
+        cam_with_unique = SimpleNamespace(
+            entity_id="camera.front_door_visitor",
+            unique_id="dev123_camera",
+            platform=SimpleNamespace(platform_name="fermax_blue"),
+        )
+        assert go2rtc_stream_name(cam_with_unique) == "fermax_blue_dev123_camera"
+
+        cam_without_unique = SimpleNamespace(
+            entity_id="camera.front_door_visitor",
+            unique_id=None,
+            platform=SimpleNamespace(platform_name="fermax_blue"),
+        )
+        assert go2rtc_stream_name(cam_without_unique) == "camera.front_door_visitor"

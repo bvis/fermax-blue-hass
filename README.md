@@ -261,6 +261,25 @@ The camera advertises a WebRTC stream served through Home Assistant's bundled go
 - **Hardware budget.** The panel's own H264 is forwarded to the viewer and written to the recording without re-encoding, and frames are only decoded for the still image (at every keyframe, about every 2 s) unless an MJPEG client is connected. On a Raspberry Pi 4 a live session costs about a third of a core; a WebRTC viewer with microphone adds about 0.7 of a core, an MJPEG viewer about 0.4.
 - Everything else is unchanged: the MJPEG stream, snapshots, the media browser recordings and the `fermax_blue.send_audio` service keep working, and the session is recorded as before.
 
+### HomeKit
+
+HomeKit's bridge passes the camera's `stream_source` to FFmpeg, which cannot open the `webrtc:` URL used by Home Assistant's WebRTC cards. Instead, expose the camera as a dedicated HomeKit accessory (limiting the filter to the camera entity so other Home Assistant entities are not exposed) and point it at the RTSP stream from Home Assistant's bundled go2rtc on `127.0.0.1:18554` (the integration registers the stream lazily without preloading, so the intercom stays idle until you open the live view):
+
+```yaml
+homekit:
+  - name: Intercom Camera
+    mode: accessory
+    filter:
+      include_entities:
+        - camera.<name>_visitor
+    entity_config:
+      camera.<name>_visitor:
+        stream_source: rtsp://127.0.0.1:18554/fermax_blue_<device_id>_camera
+        support_audio: true
+```
+
+- **Stream key by Home Assistant version:** Home Assistant **2026.12+** names bundled go2rtc streams `<platform>_<unique_id>` (`fermax_blue_<device_id>_camera`, where `<device_id>` is the intercom's device ID shown in Diagnostics). Home Assistant **2025.12** uses the entity ID (`camera.<name>_visitor`) instead.
+
 ## Answer calls from your phone
 
 The flow the integration is built for: someone rings, your phone shows a notification with the visitor's photo, you tap it and, inside the Home Assistant companion app, you see and hear the visitor, talk to them and open the door. Two files in [`blueprints/`](blueprints/) set it up; nothing is installed automatically, so your dashboards stay yours.

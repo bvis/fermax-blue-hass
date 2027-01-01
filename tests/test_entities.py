@@ -25,6 +25,7 @@ def mock_coordinator():
     """Return a mock coordinator."""
     coordinator = MagicMock(spec=FermaxBlueCoordinator)
     coordinator.mjpeg_clients = 0
+    coordinator.webrtc_token = "tok123"
     coordinator.last_update_success = True
     coordinator.wake_progress.return_value = None
     coordinator.pairing = Pairing(
@@ -1880,8 +1881,350 @@ class TestCameraBehavior:
         connect.assert_called_once_with(
             camera.hass, "fermax_blue_doorbell_ring_test_dev", camera._on_doorbell_ring
         )
-        camera.async_on_remove.assert_called_with("unsub")
+        camera.async_on_remove.assert_any_call("unsub")
         camera.async_write_ha_state.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_camera_registers_go2rtc_immediately_when_running(self, mock_coordinator):
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+
+        mock_coordinator.last_photo = None
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.running
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+
+        def _create_task(coro, **_kwargs):
+            task = asyncio.create_task(coro)
+            tasks.append(task)
+            return task
+
+        camera.hass.async_create_task = MagicMock(side_effect=_create_task)
+        camera.hass.async_run_hass_job = MagicMock(side_effect=lambda job, *args: job.target(*args))
+        camera.async_on_remove = MagicMock()
+
+        with (
+            patch(
+                "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
+                new_callable=AsyncMock,
+            ),
+            patch.object(camera_module, "async_dispatcher_connect", return_value="unsub"),
+            patch.object(
+                camera_module, "async_register_go2rtc_stream", new_callable=AsyncMock
+            ) as register,
+        ):
+            await camera.async_added_to_hass()
+            assert len(tasks) == 1
+            await tasks[0]
+
+        register.assert_awaited_once_with(camera.hass, camera)
+
+    @pytest.mark.asyncio
+    async def test_camera_registers_go2rtc_on_ha_started_when_starting(self, mock_coordinator):
+        from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+
+        mock_coordinator.last_photo = None
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.starting
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+
+        def _create_task(coro, **_kwargs):
+            task = asyncio.create_task(coro)
+            tasks.append(task)
+            return task
+
+        camera.hass.async_create_task = MagicMock(side_effect=_create_task)
+        camera.hass.async_run_hass_job = MagicMock(side_effect=lambda job, *args: job.target(*args))
+        camera.async_on_remove = MagicMock()
+
+        with (
+            patch(
+                "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
+                new_callable=AsyncMock,
+            ),
+            patch.object(camera_module, "async_dispatcher_connect", return_value="unsub"),
+            patch.object(
+                camera_module, "async_register_go2rtc_stream", new_callable=AsyncMock
+            ) as register,
+        ):
+            await camera.async_added_to_hass()
+            camera.hass.bus.async_listen_once.assert_called_once()
+            event_name, cb = camera.hass.bus.async_listen_once.call_args.args
+            assert event_name == EVENT_HOMEASSISTANT_STARTED
+            assert tasks == []  # deferred until CoreState.running / EVENT_HOMEASSISTANT_STARTED
+            cb(MagicMock())
+            assert len(tasks) == 1
+            await tasks[0]
+
+        register.assert_awaited_once_with(camera.hass, camera)
+
+    @pytest.mark.asyncio
+    async def test_camera_removal_cancels_go2rtc_registration_and_blocks_stale_token(
+        self, mock_coordinator
+    ):
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+        from custom_components.fermax_blue.const import DOMAIN, WEBRTC_TOKENS
+
+        mock_coordinator.last_photo = None
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.running
+        camera.hass.data = {DOMAIN: {WEBRTC_TOKENS: {"other_tok": MagicMock()}}}
+        callbacks: list = []
+        camera.async_on_remove = MagicMock(side_effect=callbacks.append)
+        camera.hass.async_run_hass_job = MagicMock(side_effect=lambda job, *args: job.target(*args))
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _slow_register(_hass, _cam):
+            started.set()
+            await release.wait()
+            return True
+
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+
+        # Stale token (not in WEBRTC_TOKENS) is never registered
+        with patch.object(
+            camera_module, "async_register_go2rtc_stream", new_callable=AsyncMock
+        ) as register:
+            assert await camera._async_register_in_go2rtc(mock_coordinator.webrtc_token) is False
+            register.assert_not_awaited()
+
+        # Pending registration task is cancelled when the entity is removed
+        camera.hass.data = {
+            DOMAIN: {WEBRTC_TOKENS: {mock_coordinator.webrtc_token: mock_coordinator}}
+        }
+        with (
+            patch(
+                "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
+                new_callable=AsyncMock,
+            ),
+            patch.object(camera_module, "async_dispatcher_connect", return_value=MagicMock()),
+            patch.object(camera_module, "async_register_go2rtc_stream", side_effect=_slow_register),
+        ):
+            await camera.async_added_to_hass()
+            await started.wait()
+            for cb in callbacks:
+                cb()
+            with pytest.raises(asyncio.CancelledError):
+                await tasks[0]
+
+        assert camera._removed is True
+
+    @pytest.mark.asyncio
+    async def test_camera_re_registers_when_go2rtc_provider_reloads(self, mock_coordinator):
+        from custom_components.fermax_blue import camera as camera_module
+
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+        new_provider = MagicMock(domain="go2rtc")
+
+        async def _fake_refresh(_self, *, write_state: bool = True):
+            camera._webrtc_provider = new_provider
+
+        with (
+            patch(
+                "homeassistant.components.camera.Camera.async_refresh_providers",
+                autospec=True,
+                side_effect=_fake_refresh,
+            ),
+            patch.object(
+                camera_module, "async_register_go2rtc_stream", new_callable=AsyncMock
+            ) as register,
+        ):
+            await camera.async_refresh_providers()
+            assert len(tasks) == 1
+            await tasks[0]
+
+        register.assert_awaited_once_with(camera.hass, camera)
+
+    @pytest.mark.asyncio
+    async def test_camera_retries_same_go2rtc_provider_after_transient_failure(
+        self, mock_coordinator
+    ):
+        """A transient registration failure must retry on the next refresh of the same provider."""
+        from custom_components.fermax_blue import camera as camera_module
+
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+        provider = MagicMock(domain="go2rtc")
+        camera._webrtc_provider = provider
+        attempts = 0
+
+        async def _flaky_register(_hass, _cam):
+            nonlocal attempts
+            attempts += 1
+            return attempts >= 2
+
+        with (
+            patch(
+                "homeassistant.components.camera.Camera.async_refresh_providers",
+                new_callable=AsyncMock,
+            ),
+            patch.object(
+                camera_module, "async_register_go2rtc_stream", side_effect=_flaky_register
+            ),
+        ):
+            await camera.async_refresh_providers()
+            assert len(tasks) == 1
+            assert await tasks[0] is False
+            assert camera._go2rtc_registered_target is None
+            await asyncio.sleep(0)
+
+            # Same provider refreshes again after recovering -> retries and succeeds
+            await camera.async_refresh_providers()
+            assert len(tasks) == 2
+            assert await tasks[1] is True
+            assert camera._go2rtc_registered_target == (provider, mock_coordinator.webrtc_token)
+            await asyncio.sleep(0)
+
+            # Now that it succeeded, another refresh for the same provider is a no-op
+            await camera.async_refresh_providers()
+            assert len(tasks) == 2
+
+        assert attempts == 2
+
+    @pytest.mark.asyncio
+    async def test_camera_provider_reload_cancels_inflight_and_registers_new_provider(
+        self, mock_coordinator
+    ):
+        from custom_components.fermax_blue import camera as camera_module
+
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+
+        provider_a = MagicMock(domain="go2rtc")
+        provider_b = MagicMock(domain="go2rtc")
+        a_started = asyncio.Event()
+        release_a = asyncio.Event()
+        registered_providers: list[object] = []
+
+        async def _fake_register(_hass, cam):
+            prov = cam._webrtc_provider
+            if prov is provider_a:
+                a_started.set()
+                await release_a.wait()
+            registered_providers.append(prov)
+            return True
+
+        providers = iter([provider_a, provider_b])
+
+        async def _fake_refresh(_self, *, write_state: bool = True):
+            camera._webrtc_provider = next(providers)
+
+        with (
+            patch(
+                "homeassistant.components.camera.Camera.async_refresh_providers",
+                autospec=True,
+                side_effect=_fake_refresh,
+            ),
+            patch.object(camera_module, "async_register_go2rtc_stream", side_effect=_fake_register),
+        ):
+            await camera.async_refresh_providers()
+            await a_started.wait()
+            # Provider B arrives while provider A's registration is still in-flight
+            await camera.async_refresh_providers()
+            assert len(tasks) == 2
+            with pytest.raises(asyncio.CancelledError):
+                await tasks[0]
+            assert await tasks[1] is True
+            await asyncio.sleep(0)
+
+            # Identical (provider_b, token) must not double-register
+            camera._schedule_go2rtc_registration(provider=provider_b)
+            assert len(tasks) == 2
+
+        assert registered_providers == [provider_b]
+        assert camera._go2rtc_reg_task is None
+
+    @pytest.mark.asyncio
+    async def test_camera_overlapping_refresh_providers_removal_and_add_keeps_new_provider(
+        self, mock_coordinator
+    ):
+        """Finding 2: slow A -> None overlapping with A -> B must not lose B."""
+        from custom_components.fermax_blue import camera as camera_module
+
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+
+        provider_a = MagicMock(domain="go2rtc")
+        provider_b = MagicMock(domain="go2rtc")
+        camera._webrtc_provider = provider_a
+        camera._go2rtc_registered_target = (provider_a, mock_coordinator.webrtc_token)
+
+        removal_started = asyncio.Event()
+        release_removal = asyncio.Event()
+        call_num = 0
+        registered_providers: list[object] = []
+
+        async def _fake_refresh(_self, *, write_state: bool = True):
+            nonlocal call_num
+            call_num += 1
+            if call_num == 1:
+                removal_started.set()
+                await release_removal.wait()
+                camera._webrtc_provider = None
+            else:
+                camera._webrtc_provider = provider_b
+
+        async def _fake_register(_hass, cam):
+            registered_providers.append(cam._webrtc_provider)
+            return True
+
+        with (
+            patch(
+                "homeassistant.components.camera.Camera.async_refresh_providers",
+                autospec=True,
+                side_effect=_fake_refresh,
+            ),
+            patch.object(camera_module, "async_register_go2rtc_stream", side_effect=_fake_register),
+        ):
+            refresh_remove = asyncio.create_task(camera.async_refresh_providers())
+            await removal_started.wait()
+            # Overlapping refresh for new provider B starts while A -> None is still slow
+            refresh_add = asyncio.create_task(camera.async_refresh_providers())
+            await asyncio.sleep(0)
+            release_removal.set()
+            await asyncio.gather(refresh_remove, refresh_add)
+            assert len(tasks) == 1
+            assert await tasks[0] is True
+
+        assert camera._webrtc_provider is provider_b
+        assert registered_providers == [provider_b]
+        assert camera._go2rtc_registered_target == (provider_b, mock_coordinator.webrtc_token)
 
 
 class TestSensorAliases:
