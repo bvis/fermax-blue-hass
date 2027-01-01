@@ -754,19 +754,38 @@ class TestGo2RtcRegistration:
         assert "camera.fermax_visitor" in caplog.text
         assert "RuntimeError" in caplog.text
 
-    def test_go2rtc_stream_name_matches_ha_identifier_convention(self):
+    @pytest.mark.parametrize(
+        ("unique_id", "identifier"),
+        [
+            ("dev123_camera", "fermax_blue_dev123_camera"),
+            (None, "camera.front_door_visitor"),
+            ("dev:123_camera", "fermax_blue_dev%3A123_camera"),
+        ],
+    )
+    def test_go2rtc_stream_name_uses_ha_identifier_helper(self, unique_id, identifier):
         from custom_components.fermax_blue.webrtc_bridge import go2rtc_stream_name
 
-        cam_with_unique = SimpleNamespace(
+        camera = SimpleNamespace(
+            entity_id="camera.front_door_visitor",
+            unique_id=unique_id,
+            platform=SimpleNamespace(platform_name="fermax_blue"),
+        )
+        helper = MagicMock(return_value=identifier)
+        module = SimpleNamespace(get_camera_identifier=helper)
+
+        with patch.dict("sys.modules", {"homeassistant.components.go2rtc.util": module}):
+            assert go2rtc_stream_name(camera) == identifier
+        helper.assert_called_once_with(camera)
+
+    @pytest.mark.parametrize("module", [None, SimpleNamespace()])
+    def test_go2rtc_stream_name_falls_back_to_entity_id_without_helper(self, module):
+        from custom_components.fermax_blue.webrtc_bridge import go2rtc_stream_name
+
+        camera = SimpleNamespace(
             entity_id="camera.front_door_visitor",
             unique_id="dev123_camera",
             platform=SimpleNamespace(platform_name="fermax_blue"),
         )
-        assert go2rtc_stream_name(cam_with_unique) == "fermax_blue_dev123_camera"
 
-        cam_without_unique = SimpleNamespace(
-            entity_id="camera.front_door_visitor",
-            unique_id=None,
-            platform=SimpleNamespace(platform_name="fermax_blue"),
-        )
-        assert go2rtc_stream_name(cam_without_unique) == "camera.front_door_visitor"
+        with patch.dict("sys.modules", {"homeassistant.components.go2rtc.util": module}):
+            assert go2rtc_stream_name(camera) == "camera.front_door_visitor"

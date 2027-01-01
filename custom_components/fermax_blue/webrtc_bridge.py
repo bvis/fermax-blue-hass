@@ -76,10 +76,7 @@ def go2rtc_stream_name(camera: Any) -> str:
         return str(get_camera_identifier(camera))
     except (ImportError, AttributeError):
         pass
-    unique_id = getattr(camera, "unique_id", None)
-    platform_name = getattr(getattr(camera, "platform", None), "platform_name", None)
-    if unique_id and platform_name:
-        return f"{platform_name}_{unique_id}"
+    # HA before 2026.5 registers go2rtc streams by entity ID.
     return str(getattr(camera, "entity_id", camera))
 
 

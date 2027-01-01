@@ -278,7 +278,7 @@ homekit:
         support_audio: true
 ```
 
-- **Stream key by Home Assistant version:** Home Assistant **2026.12+** names bundled go2rtc streams `<platform>_<unique_id>` (`fermax_blue_<device_id>_camera`, where `<device_id>` is the intercom's device ID shown in Diagnostics). Home Assistant **2025.12** uses the entity ID (`camera.<name>_visitor`) instead.
+- **Stream key by Home Assistant version:** Home Assistant **2026.5 and newer** names bundled go2rtc streams `<platform>_<unique_id>` when the camera has a unique ID (`fermax_blue_<device_id>_camera`, where `<device_id>` is the intercom's device ID shown in Diagnostics). On Home Assistant **2025.12 through 2026.4**, replace the example's `stream_source` with `rtsp://127.0.0.1:18554/camera.<name>_visitor`, using your actual camera entity ID.
 
 ## Answer calls from your phone
 
