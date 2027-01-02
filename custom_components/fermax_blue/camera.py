@@ -6,19 +6,22 @@ import asyncio
 import contextlib
 import io
 import logging
+from datetime import timedelta
 
 from aiohttp import web
 from homeassistant.components.camera import Camera, CameraEntityFeature
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.start import async_at_started
 
 from .const import DOMAIN, SIGNAL_DOORBELL_RING
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
 from .entity import FermaxBlueEntity, action_errors
 from .streaming import draw_wake_progress
-from .webrtc_bridge import webrtc_stream_source
+from .webrtc_bridge import async_register_go2rtc_stream, webrtc_stream_source
 
 try:
     from homeassistant.components.camera import (  # type: ignore[attr-defined,unused-ignore]
@@ -31,6 +34,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # Actions go to the Fermax cloud one at a time
 PARALLEL_UPDATES = 1
+# Periodically ensure the camera stays registered in bundled go2rtc so a
+# watchdog restart or external go2rtc restart recovers automatically.
+GO2RTC_REGISTER_INTERVAL = timedelta(minutes=3)
 
 
 def _with_wake_progress(jpeg: bytes | None, progress: float) -> bytes:
@@ -84,6 +90,8 @@ class FermaxCamera(FermaxBlueEntity, Camera):
         FermaxBlueEntity.__init__(self, coordinator)
         Camera.__init__(self)
         self._attr_unique_id = f"{self._device_id}_camera"
+        self._go2rtc_reg_task: asyncio.Task[None] | None = None
+        self._go2rtc_logged = False
 
     async def async_added_to_hass(self) -> None:
         """Register for doorbell ring events."""
@@ -98,6 +106,54 @@ class FermaxCamera(FermaxBlueEntity, Camera):
         # Force state update so HA knows we have an image immediately
         if self.coordinator.last_photo:
             self.async_write_ha_state()
+
+        @callback
+        def _cancel_go2rtc_registration() -> None:
+            if self._go2rtc_reg_task is not None and not self._go2rtc_reg_task.done():
+                self._go2rtc_reg_task.cancel()
+            self._go2rtc_reg_task = None
+
+        self.async_on_remove(_cancel_go2rtc_registration)
+        # Register the stream lazily in HA's bundled go2rtc once HA starts,
+        # and re-check periodically so RTSP consumers (such as HomeKit) recover
+        # if go2rtc restarts or an earlier attempt failed.
+        self.async_on_remove(async_at_started(self.hass, self._schedule_go2rtc_registration))
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass,
+                self._schedule_go2rtc_registration,
+                GO2RTC_REGISTER_INTERVAL,
+                cancel_on_shutdown=True,
+            )
+        )
+
+    @callback
+    def _schedule_go2rtc_registration(self, _arg: object = None) -> None:
+        """Ensure this camera is registered in go2rtc without overlapping tasks."""
+        if (
+            self.hass is None
+            or self.hass.state in (CoreState.stopping, CoreState.final_write, CoreState.stopped)
+            or (self._go2rtc_reg_task is not None and not self._go2rtc_reg_task.done())
+        ):
+            return
+        task = self.hass.async_create_background_task(
+            self._async_register_go2rtc(),
+            name=f"{DOMAIN} go2rtc register {self._device_id}",
+        )
+        self._go2rtc_reg_task = task
+
+        def _clear_task(done_task: asyncio.Task[None]) -> None:
+            if self._go2rtc_reg_task is done_task:
+                self._go2rtc_reg_task = None
+
+        task.add_done_callback(_clear_task)
+
+    async def _async_register_go2rtc(self) -> None:
+        """Register the stream, logging success only initially or after a failure."""
+        registered = await async_register_go2rtc_stream(
+            self.hass, self, log_success=not self._go2rtc_logged
+        )
+        self._go2rtc_logged = registered
 
     @callback
     def _on_doorbell_ring(self, _door: str | None, _room_id: str | None = None) -> None:

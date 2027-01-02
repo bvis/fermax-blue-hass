@@ -25,6 +25,7 @@ def mock_coordinator():
     """Return a mock coordinator."""
     coordinator = MagicMock(spec=FermaxBlueCoordinator)
     coordinator.mjpeg_clients = 0
+    coordinator.webrtc_token = "tok123"
     coordinator.last_update_success = True
     coordinator.wake_progress.return_value = None
     coordinator.pairing = Pairing(
@@ -1880,8 +1881,227 @@ class TestCameraBehavior:
         connect.assert_called_once_with(
             camera.hass, "fermax_blue_doorbell_ring_test_dev", camera._on_doorbell_ring
         )
-        camera.async_on_remove.assert_called_with("unsub")
+        camera.async_on_remove.assert_any_call("unsub")
         camera.async_write_ha_state.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_camera_registers_go2rtc_immediately_when_running(self, mock_coordinator):
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+
+        mock_coordinator.last_photo = None
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.running
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_background_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+        camera.hass.async_run_hass_job = MagicMock(side_effect=lambda job, *args: job.target(*args))
+        camera.async_on_remove = MagicMock()
+
+        with (
+            patch(
+                "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
+                new_callable=AsyncMock,
+            ),
+            patch.object(camera_module, "async_dispatcher_connect", return_value="unsub"),
+            patch.object(
+                camera_module, "async_track_time_interval", return_value=MagicMock()
+            ) as track_interval,
+            patch.object(
+                camera_module,
+                "async_register_go2rtc_stream",
+                new_callable=AsyncMock,
+                return_value=True,
+            ) as register,
+        ):
+            await camera.async_added_to_hass()
+            assert len(tasks) == 1
+            await tasks[0]
+
+        register.assert_awaited_once_with(camera.hass, camera, log_success=True)
+        track_interval.assert_called_once_with(
+            camera.hass,
+            camera._schedule_go2rtc_registration,
+            camera_module.GO2RTC_REGISTER_INTERVAL,
+            cancel_on_shutdown=True,
+        )
+
+    @pytest.mark.asyncio
+    async def test_camera_registers_go2rtc_on_ha_started_when_starting(self, mock_coordinator):
+        from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+
+        mock_coordinator.last_photo = None
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.starting
+        camera.hass.data = {}
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_background_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+        camera.hass.async_run_hass_job = MagicMock(side_effect=lambda job, *args: job.target(*args))
+        camera.async_on_remove = MagicMock()
+
+        with (
+            patch(
+                "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
+                new_callable=AsyncMock,
+            ),
+            patch.object(camera_module, "async_dispatcher_connect", return_value="unsub"),
+            patch.object(camera_module, "async_track_time_interval", return_value=MagicMock()),
+            patch.object(
+                camera_module,
+                "async_register_go2rtc_stream",
+                new_callable=AsyncMock,
+                return_value=True,
+            ) as register,
+        ):
+            await camera.async_added_to_hass()
+            camera.hass.bus.async_listen_once.assert_called_once()
+            event_name, cb = camera.hass.bus.async_listen_once.call_args.args
+            assert event_name == EVENT_HOMEASSISTANT_STARTED
+            assert tasks == []  # deferred until CoreState.running / EVENT_HOMEASSISTANT_STARTED
+            cb(MagicMock())
+            assert len(tasks) == 1
+            await tasks[0]
+
+        register.assert_awaited_once_with(camera.hass, camera, log_success=True)
+
+    @pytest.mark.asyncio
+    async def test_camera_reregisters_periodically_recovers_and_quiets_steady_logs(
+        self, mock_coordinator
+    ):
+        """Periodic ticks always re-register (for go2rtc restarts) and quiet repeat logs."""
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+
+        mock_coordinator.last_photo = None
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.running
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_background_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+
+        with patch.object(
+            camera_module,
+            "async_register_go2rtc_stream",
+            new_callable=AsyncMock,
+            side_effect=[True, True, False, True],
+        ) as register:
+            # First success logs
+            camera._schedule_go2rtc_registration()
+            await tasks[-1]
+            await asyncio.sleep(0)
+            # Subsequent periodic check still calls registration, without repeating success log
+            camera._schedule_go2rtc_registration()
+            await tasks[-1]
+            await asyncio.sleep(0)
+            # Failure resets the log flag so recovery logs once again
+            camera._schedule_go2rtc_registration()
+            await tasks[-1]
+            await asyncio.sleep(0)
+            camera._schedule_go2rtc_registration()
+            await tasks[-1]
+
+        assert [call.kwargs["log_success"] for call in register.await_args_list] == [
+            True,
+            False,
+            False,
+            True,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_camera_skips_overlapping_ticks_and_shutdown(self, mock_coordinator):
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.running
+        started = asyncio.Event()
+        release = asyncio.Event()
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_background_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+
+        async def _slow_register(_hass, _cam, *, log_success: bool = True):
+            started.set()
+            await release.wait()
+            return True
+
+        with patch.object(
+            camera_module, "async_register_go2rtc_stream", side_effect=_slow_register
+        ):
+            camera._schedule_go2rtc_registration()
+            await started.wait()
+            # Overlapping tick while previous registration is in flight is skipped
+            camera._schedule_go2rtc_registration()
+            assert len(tasks) == 1
+            release.set()
+            await tasks[0]
+            await asyncio.sleep(0)
+
+            # Ticks during HA shutdown are ignored
+            for state in (CoreState.stopping, CoreState.final_write, CoreState.stopped):
+                camera.hass.state = state
+                camera._schedule_go2rtc_registration()
+            assert len(tasks) == 1
+
+    @pytest.mark.asyncio
+    async def test_camera_removal_cancels_inflight_go2rtc_registration(self, mock_coordinator):
+        from homeassistant.core import CoreState
+
+        from custom_components.fermax_blue import camera as camera_module
+
+        mock_coordinator.last_photo = None
+        camera = self._make(mock_coordinator)
+        camera.hass = MagicMock()
+        camera.hass.state = CoreState.running
+        callbacks: list = []
+        camera.async_on_remove = MagicMock(side_effect=callbacks.append)
+        camera.hass.async_run_hass_job = MagicMock(side_effect=lambda job, *args: job.target(*args))
+        started = asyncio.Event()
+        release = asyncio.Event()
+        tasks: list[asyncio.Task] = []
+        camera.hass.async_create_background_task = MagicMock(
+            side_effect=lambda coro, **_kw: tasks.append(t := asyncio.create_task(coro)) or t
+        )
+
+        async def _slow_register(_hass, _cam, *, log_success: bool = True):
+            started.set()
+            await release.wait()
+            return True
+
+        with (
+            patch(
+                "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
+                new_callable=AsyncMock,
+            ),
+            patch.object(camera_module, "async_dispatcher_connect", return_value=MagicMock()),
+            patch.object(camera_module, "async_track_time_interval", return_value=MagicMock()),
+            patch.object(camera_module, "async_register_go2rtc_stream", side_effect=_slow_register),
+        ):
+            await camera.async_added_to_hass()
+            await started.wait()
+            for cb in callbacks:
+                if callable(cb):
+                    cb()
+            with pytest.raises(asyncio.CancelledError):
+                await tasks[0]
+
+        assert camera._go2rtc_reg_task is None
 
 
 class TestSensorAliases:

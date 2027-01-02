@@ -68,6 +68,67 @@ def webrtc_stream_source(hass: HomeAssistant, token: str) -> str:
     return f"webrtc:{scheme}://{host}:{port}{WEBRTC_PATH.format(token=token)}"
 
 
+def go2rtc_stream_name(camera: Any) -> str:
+    """Return the stream key HA's bundled go2rtc uses for a camera entity."""
+    try:
+        from homeassistant.components.go2rtc.util import get_camera_identifier
+
+        return str(get_camera_identifier(camera))
+    except (ImportError, AttributeError):
+        pass
+    # HA before 2026.5 registers go2rtc streams by entity ID.
+    return str(getattr(camera, "entity_id", camera))
+
+
+async def async_register_go2rtc_stream(
+    hass: HomeAssistant, camera: Any, *, log_success: bool = True
+) -> bool:
+    """Register the camera's webrtc source in HA's bundled go2rtc without preloading.
+
+    Home Assistant's go2rtc integration only adds a camera stream on the first
+    WebRTC offer (or when preload_stream is enabled). Preloading would wake the
+    intercom continuously, so we register the stream lazily: go2rtc stays idle
+    until a consumer connects via WebRTC or RTSP (e.g. HomeKit's ffmpeg).
+    """
+    provider = getattr(camera, "_webrtc_provider", None)
+    if getattr(provider, "domain", None) == "go2rtc":
+        candidates: list[Any] = [provider]
+    else:
+        try:
+            from homeassistant.components.camera.webrtc import DATA_WEBRTC_PROVIDERS
+        except ImportError:
+            return False
+
+        providers = hass.data.get(DATA_WEBRTC_PROVIDERS)
+        if not providers:
+            return False
+        candidates = [p for p in providers if getattr(p, "domain", None) == "go2rtc"]
+
+    for candidate in candidates:
+        updater = getattr(candidate, "_update_stream_source", None)
+        if not callable(updater):
+            return False
+        try:
+            await updater(camera)
+        except Exception as err:
+            # Never log exception details/tracebacks here: HTTP client errors
+            # from go2rtc can include the stream URL containing webrtc_token.
+            _LOGGER.debug(
+                "Could not register %s in go2rtc (%s)",
+                getattr(camera, "entity_id", camera),
+                type(err).__name__,
+            )
+            return False
+        if log_success:
+            _LOGGER.debug(
+                "Registered %s in go2rtc as %s",
+                getattr(camera, "entity_id", camera),
+                go2rtc_stream_name(camera),
+            )
+        return True
+    return False
+
+
 def _make_h264_context(width: int, height: int, bitrate: int) -> Any:
     """aiortc's x264 context, plus the cheapest preset."""
     import fractions
