@@ -6,16 +6,18 @@ import asyncio
 import contextlib
 import io
 import logging
+from datetime import timedelta
 
 from aiohttp import web
 from homeassistant.components.camera import Camera, CameraEntityFeature
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.start import async_at_started
 
-from .const import DOMAIN, SIGNAL_DOORBELL_RING, WEBRTC_TOKENS
+from .const import DOMAIN, SIGNAL_DOORBELL_RING
 from .coordinator import FermaxBlueConfigEntry, FermaxBlueCoordinator
 from .entity import FermaxBlueEntity, action_errors
 from .streaming import draw_wake_progress
@@ -32,6 +34,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # Actions go to the Fermax cloud one at a time
 PARALLEL_UPDATES = 1
+# Periodically ensure the camera stays registered in bundled go2rtc so a
+# watchdog restart or external go2rtc restart recovers automatically.
+GO2RTC_REGISTER_INTERVAL = timedelta(minutes=3)
 
 
 def _with_wake_progress(jpeg: bytes | None, progress: float) -> bytes:
@@ -85,16 +90,12 @@ class FermaxCamera(FermaxBlueEntity, Camera):
         FermaxBlueEntity.__init__(self, coordinator)
         Camera.__init__(self)
         self._attr_unique_id = f"{self._device_id}_camera"
-        self._go2rtc_reg_task: asyncio.Task[bool] | None = None
-        self._go2rtc_reg_target: tuple[object | None, str] | None = None
-        self._go2rtc_registered_target: tuple[object | None, str] | None = None
-        self._provider_refresh_lock = asyncio.Lock()
-        self._removed = False
+        self._go2rtc_reg_task: asyncio.Task[None] | None = None
+        self._go2rtc_logged = False
 
     async def async_added_to_hass(self) -> None:
         """Register for doorbell ring events."""
         await super().async_added_to_hass()
-        self._removed = False
 
         self.async_on_remove(
             async_dispatcher_connect(
@@ -107,113 +108,52 @@ class FermaxCamera(FermaxBlueEntity, Camera):
             self.async_write_ha_state()
 
         @callback
-        def _cleanup_go2rtc_registration() -> None:
-            self._removed = True
+        def _cancel_go2rtc_registration() -> None:
             if self._go2rtc_reg_task is not None and not self._go2rtc_reg_task.done():
                 self._go2rtc_reg_task.cancel()
             self._go2rtc_reg_task = None
-            self._go2rtc_reg_target = None
-            self._go2rtc_registered_target = None
 
-        self.async_on_remove(_cleanup_go2rtc_registration)
-        # Register the stream lazily in HA's bundled go2rtc once HA has started
-        # so RTSP consumers (such as HomeKit) can pull the camera without
-        # waiting for a WebRTC dashboard viewer first.
+        self.async_on_remove(_cancel_go2rtc_registration)
+        # Register the stream lazily in HA's bundled go2rtc once HA starts,
+        # and re-check periodically so RTSP consumers (such as HomeKit) recover
+        # if go2rtc restarts or an earlier attempt failed.
         self.async_on_remove(async_at_started(self.hass, self._schedule_go2rtc_registration))
-
-    def _current_go2rtc_provider(self) -> object | None:
-        """Return the active go2rtc WebRTC provider for this camera, if any."""
-        if getattr(self._webrtc_provider, "domain", None) == "go2rtc":
-            return self._webrtc_provider
-        if self.hass is None or not isinstance(self.hass.data, dict):
-            return None
-        try:
-            from homeassistant.components.camera.webrtc import DATA_WEBRTC_PROVIDERS
-        except ImportError:
-            return None
-        providers = self.hass.data.get(DATA_WEBRTC_PROVIDERS)
-        if not isinstance(providers, (set, list, tuple)):
-            return None
-        for provider in providers:
-            if getattr(provider, "domain", None) == "go2rtc":
-                matched: object = provider
-                return matched
-        return None
+        self.async_on_remove(
+            async_track_time_interval(
+                self.hass,
+                self._schedule_go2rtc_registration,
+                GO2RTC_REGISTER_INTERVAL,
+                cancel_on_shutdown=True,
+            )
+        )
 
     @callback
-    def _schedule_go2rtc_registration(
-        self, _hass: HomeAssistant | None = None, *, provider: object | None = None
-    ) -> None:
-        """Register this camera in go2rtc without overlapping or stale tasks."""
-        if self._removed or self.hass is None:
+    def _schedule_go2rtc_registration(self, _arg: object = None) -> None:
+        """Ensure this camera is registered in go2rtc without overlapping tasks."""
+        if (
+            self.hass is None
+            or self.hass.state in (CoreState.stopping, CoreState.final_write, CoreState.stopped)
+            or (self._go2rtc_reg_task is not None and not self._go2rtc_reg_task.done())
+        ):
             return
-        target_provider = provider if provider is not None else self._current_go2rtc_provider()
-        token = self.coordinator.webrtc_token
-        target = (target_provider, token)
-        if self._go2rtc_registered_target == target:
-            return
-        if self._go2rtc_reg_task is not None and not self._go2rtc_reg_task.done():
-            if self._go2rtc_reg_target == target:
-                return
-            self._go2rtc_reg_task.cancel()
-        task = self.hass.async_create_task(
-            self._async_register_in_go2rtc(token, target_provider),
+        task = self.hass.async_create_background_task(
+            self._async_register_go2rtc(),
             name=f"{DOMAIN} go2rtc register {self._device_id}",
         )
         self._go2rtc_reg_task = task
-        self._go2rtc_reg_target = target
 
-        def _clear_task(done_task: asyncio.Task[bool]) -> None:
+        def _clear_task(done_task: asyncio.Task[None]) -> None:
             if self._go2rtc_reg_task is done_task:
                 self._go2rtc_reg_task = None
-                self._go2rtc_reg_target = None
 
         task.add_done_callback(_clear_task)
 
-    async def _async_register_in_go2rtc(
-        self, expected_token: str, expected_provider: object | None = None
-    ) -> bool:
-        """Register this entity in HA's bundled go2rtc if still active and current."""
-        if self._removed or self.hass is None or self.coordinator.webrtc_token != expected_token:
-            return False
-        if (
-            expected_provider is not None
-            and self._current_go2rtc_provider() is not expected_provider
-        ):
-            return False
-        domain_data = self.hass.data.get(DOMAIN)
-        if isinstance(domain_data, dict) and WEBRTC_TOKENS in domain_data:
-            tokens = domain_data[WEBRTC_TOKENS]
-            if isinstance(tokens, dict) and tokens.get(expected_token) is not self.coordinator:
-                return False
-        registered = await async_register_go2rtc_stream(self.hass, self)
-        if (
-            registered
-            and not self._removed
-            and self.coordinator.webrtc_token == expected_token
-            and (expected_provider is None or self._current_go2rtc_provider() is expected_provider)
-        ):
-            self._go2rtc_registered_target = (expected_provider, expected_token)
-        return registered
-
-    async def async_refresh_providers(self, *, write_state: bool = True) -> None:
-        """Refresh WebRTC providers and re-register in go2rtc when needed."""
-        async with self._provider_refresh_lock:
-            previous = self._webrtc_provider
-            await super().async_refresh_providers(write_state=write_state)
-            current = self._webrtc_provider
-            if self._removed:
-                return
-            if getattr(current, "domain", None) == "go2rtc":
-                # Re-schedules automatically if a prior attempt failed or the token changed;
-                # completed/in-flight registrations for the same (provider, token) are skipped.
-                self._schedule_go2rtc_registration(provider=current)
-            elif current is not previous:
-                if self._go2rtc_reg_task is not None and not self._go2rtc_reg_task.done():
-                    self._go2rtc_reg_task.cancel()
-                self._go2rtc_reg_task = None
-                self._go2rtc_reg_target = None
-                self._go2rtc_registered_target = None
+    async def _async_register_go2rtc(self) -> None:
+        """Register the stream, logging success only initially or after a failure."""
+        registered = await async_register_go2rtc_stream(
+            self.hass, self, log_success=not self._go2rtc_logged
+        )
+        self._go2rtc_logged = registered
 
     @callback
     def _on_doorbell_ring(self, _door: str | None, _room_id: str | None = None) -> None:

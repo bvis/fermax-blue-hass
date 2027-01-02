@@ -80,7 +80,9 @@ def go2rtc_stream_name(camera: Any) -> str:
     return str(getattr(camera, "entity_id", camera))
 
 
-async def async_register_go2rtc_stream(hass: HomeAssistant, camera: Any) -> bool:
+async def async_register_go2rtc_stream(
+    hass: HomeAssistant, camera: Any, *, log_success: bool = True
+) -> bool:
     """Register the camera's webrtc source in HA's bundled go2rtc without preloading.
 
     Home Assistant's go2rtc integration only adds a camera stream on the first
@@ -117,11 +119,12 @@ async def async_register_go2rtc_stream(hass: HomeAssistant, camera: Any) -> bool
                 type(err).__name__,
             )
             return False
-        _LOGGER.debug(
-            "Registered %s in go2rtc as %s",
-            getattr(camera, "entity_id", camera),
-            go2rtc_stream_name(camera),
-        )
+        if log_success:
+            _LOGGER.debug(
+                "Registered %s in go2rtc as %s",
+                getattr(camera, "entity_id", camera),
+                go2rtc_stream_name(camera),
+            )
         return True
     return False
 
